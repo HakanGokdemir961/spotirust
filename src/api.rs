@@ -120,7 +120,7 @@ fn route(view: &View, offset: u32) -> Result<String> {
     })
 }
 impl Web {
-    fn client(&mut self) -> Result<&HttpClient> {
+    pub(crate) fn client(&mut self) -> Result<&HttpClient> {
         if self.client.is_none() {
             let filter = HttpBaseProtocolFilter::new()?;
             filter.SetAllowAutoRedirect(false)?;
@@ -242,7 +242,7 @@ impl Web {
         self.request(method, &format!("{API}{path}"), body)
     }
 
-    fn image(&mut self, url: &str) -> Result<Arc<[u8]>> {
+    pub(crate) fn image(&mut self, url: &str) -> Result<Arc<[u8]>> {
         if !url.starts_with("https://i.scdn.co/image/") {
             return Err(fail("Kapak bulunamadı."));
         }

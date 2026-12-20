@@ -11,13 +11,20 @@ use windows_sys::Win32::{
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
+mod keyboard;
 mod layout;
+use soloist::{Event, Mode, Port, Request};
+use windows_sys::Win32::UI::Controls::{EM_SETLIMITTEXT, EM_SETPASSWORDCHAR, EM_SETSEL};
 #[derive(Clone, Debug)]
 enum Action {
     Go(View),
     Send(Command),
     Open(String),
     Submit,
+    InstallSoloist,
+    SelectSoloist,
+    DisableSoloist,
+    RetrySoloist,
     Mini,
     Cancel,
     Seek,
@@ -26,6 +33,10 @@ enum Action {
     Item(Item),
 }
 struct App {
+    solo: Port,
+    download: Option<mpsc::Receiver<install::Event>>,
+    download_status: String,
+    installed_digest: Option<String>,
     local: Sender,
     web: Sender,
     inbox: mpsc::Receiver<Answer>,
@@ -62,6 +73,10 @@ impl App {
         let cancel = Arc::new(AtomicBool::new(false));
         let now = Instant::now();
         Self {
+            solo: Port::new(),
+            download: None,
+            download_status: String::new(),
+            installed_digest: None,
             local: worker(false, tx.clone(), cancel.clone()),
             web: worker(true, tx, cancel.clone()),
             inbox,
@@ -100,6 +115,22 @@ impl App {
         self.notice = Some((msg.into(), Instant::now() + Duration::from_secs(5)));
     }
     fn send(&mut self, cmd: Command) -> bool {
+        if self.solo.enabled()
+            && !matches!(
+                cmd,
+                Command::Login(_) | Command::Logout | Command::Browse(..)
+            )
+        {
+            if !self.solo.mode.paired() {
+                self.tell("Soloist ekranında kurulumu ve eşleştirmeyi tamamla.");
+                return false;
+            }
+            if self.solo.tx.try_send(Request::Control(cmd)).is_err() {
+                self.tell("Soloist şu anda meşgul.");
+                return false;
+            }
+            return true;
+        }
         let channel = if self.connected || matches!(cmd, Command::Login(_) | Command::Logout) {
             &self.web
         } else {
@@ -126,10 +157,120 @@ impl App {
             }
             && self.send(Command::Browse(self.view.clone(), offset));
     }
+    fn download_events(&mut self) -> bool {
+        let Some(channel) = self.download.as_ref() else {
+            return false;
+        };
+        let mut dirty = false;
+        loop {
+            match channel.try_recv() {
+                Ok(install::Event::Status(label)) => {
+                    self.download_status = label;
+                    dirty = true
+                }
+                Ok(install::Event::Done(path, digest)) => {
+                    self.download = None;
+                    self.solo.path = Some(path);
+                    self.installed_digest = Some(digest);
+                    self.solo.problem.clear();
+                    self.notice = None;
+                    return true;
+                }
+                Ok(install::Event::Failed(message)) => {
+                    self.download = None;
+                    self.solo.problem = message.clone();
+                    self.tell(message);
+                    return true;
+                }
+                Err(mpsc::TryRecvError::Empty) => return dirty,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.download = None;
+                    self.tell("İndirme kesildi. Tekrar dene.");
+                    return true;
+                }
+            }
+        }
+    }
+    fn solo_events(&mut self) -> bool {
+        let mut dirty = self.download_events();
+        while let Ok(event) = self.solo.rx.try_recv() {
+            dirty = true;
+            match event {
+                Event::Saved(v) => self.solo.saved = v,
+                Event::Notice(msg) => {
+                    self.solo.problem = msg.clone();
+                    self.tell(msg)
+                }
+                Event::Mode(mode) => {
+                    if self.solo.mode != mode {
+                        if !mode.paired() || !self.solo.mode.paired() {
+                            self.player = None;
+                            self.history.clear();
+                        }
+                        self.poll_pending = false;
+                        self.next_poll = Instant::now();
+                        self.solo.mode = mode;
+                        self.solo.problem.clear();
+                        self.notice = None;
+                        if mode == Mode::Pairing && self.view == View::Home {
+                            self.navigate(View::Soloist, 0)
+                        }
+                        if mode == Mode::Off {
+                            self.installed_digest = None;
+                            self.solo.path = None
+                        }
+                    }
+                }
+                Event::Player(mut p) => {
+                    if let (Some(old), Some(new)) = (&self.player, &mut p) {
+                        if new.item.art == old.item.art {
+                            new.cover = old.cover.clone()
+                        }
+                    }
+                    if let Some(player) = &p {
+                        if self.history.first() != Some(&player.item) {
+                            self.history.retain(|i| i != &player.item);
+                            self.history.insert(0, player.item.clone());
+                            self.history.truncate(25);
+                        }
+                    }
+                    self.updated = Instant::now();
+                    self.player = p;
+                }
+                Event::Cover(url, data) => {
+                    if let Some(p) = &mut self.player {
+                        if p.item.art == url {
+                            p.cover = Some(data)
+                        }
+                    }
+                }
+            }
+        }
+        dirty
+    }
+    fn solo_request(&mut self, request: Request) {
+        if self.solo.tx.try_send(request).is_ok() {
+            self.solo.mode = Mode::Starting;
+            self.solo.problem.clear();
+            self.player = None;
+            self.history.clear();
+            self.poll_pending = false;
+        } else {
+            self.tell("Soloist işlemi başlatılamadı.")
+        }
+    }
     fn tick(&mut self) -> bool {
         let now = Instant::now();
-        let mut dirty = false;
+        let mut dirty = self.solo_events();
         while let Ok((remote, cmd, outcome)) = self.inbox.try_recv() {
+            if self.solo.enabled()
+                && !matches!(
+                    cmd,
+                    Command::Login(_) | Command::Logout | Command::Browse(..)
+                )
+            {
+                continue;
+            }
             if matches!(cmd, Command::Login(_)) {
                 self.login = false
             } else if remote != self.connected {
@@ -165,8 +306,10 @@ impl App {
                 }
                 Ok(Reply::Connected | Reply::Disconnected) => {
                     self.connected = matches!(outcome, Ok(Reply::Connected));
-                    self.player = None;
-                    self.history.clear();
+                    if !self.solo.enabled() {
+                        self.player = None;
+                        self.history.clear();
+                    }
                     self.poll_pending = false;
                     self.navigate(View::Home, 0);
                     self.next_poll = now;
@@ -193,7 +336,7 @@ impl App {
                 }
             }
         }
-        if !self.poll_pending && now >= self.next_poll {
+        if !self.solo.enabled() && !self.poll_pending && now >= self.next_poll {
             self.poll_pending = self.send(Command::Poll);
         }
         if self.notice.as_ref().is_some_and(|(_, until)| *until <= now) {
@@ -211,13 +354,17 @@ impl App {
         dirty
     }
     fn input(&self) -> String {
-        let mut buf = [0u16; 257];
+        let mut buf = [0u16; 2049];
         let n = unsafe { GetWindowTextW(self.edit, buf.as_mut_ptr(), buf.len() as i32) };
         String::from_utf16_lossy(&buf[..n as usize])
             .trim()
             .to_owned()
     }
     fn launch(&mut self, url: &str) {
+        if self.solo.enabled() && url.starts_with("spotify:") {
+            self.tell("Soloist açıkken Spotify masaüstü başlatılmaz.");
+            return;
+        }
         if let Err(e) = open(url) {
             self.tell(e.message())
         }
@@ -226,6 +373,18 @@ impl App {
         if q.is_empty() {
             self.tell("Şarkı veya sanatçı adı gir.");
             return;
+        }
+        if self.solo.enabled() {
+            if let Some(uri) = protocol::playable(&q) {
+                if self.send(Command::Play(uri)) {
+                    self.navigate(View::Home, 0)
+                }
+                return;
+            }
+            if !self.connected {
+                self.tell("Spotify bağlantısı yapıştır veya metin araması için hesabını bağla.");
+                return;
+            }
         }
         if self.connected {
             self.navigate(View::Search(q), 0)
@@ -241,10 +400,47 @@ impl App {
             Action::Send(cmd) => {
                 self.send(cmd);
             }
+            Action::InstallSoloist
+                if self.download.is_none()
+                    && matches!(self.solo.mode, Mode::Off | Mode::Failed) =>
+            {
+                self.solo.problem.clear();
+                self.download_status = "Bağlanıyor…".into();
+                self.download = Some(install::start());
+            }
+            Action::InstallSoloist => {}
+            Action::SelectSoloist if self.download.is_some() => {}
+            Action::SelectSoloist => match engine::select(self.window) {
+                Ok(Some(p)) => {
+                    self.solo.path = Some(p);
+                    self.installed_digest = None;
+                    self.solo.problem.clear();
+                }
+                Ok(None) => {}
+                Err(e) => self.tell(e.message()),
+            },
+            Action::DisableSoloist => self.solo_request(Request::Disable),
+            Action::RetrySoloist => self.solo_request(Request::Restore),
             Action::Mini => self.toggle_mini(),
             Action::Open(url) => self.launch(&url),
             Action::Cancel => self.cancel.store(true, Ordering::Relaxed),
             Action::Submit => match self.view {
+                View::Soloist if matches!(self.solo.mode, Mode::Off | Mode::Failed) => {
+                    if self.download.is_some() {
+                        self.tell("Önce indirmenin tamamlanmasını bekle.");
+                        return;
+                    }
+                    let Some(path) = self.solo.path.clone() else {
+                        self.tell("Önce İndir ve kur düğmesine bas veya dosyayı seç.");
+                        return;
+                    };
+                    let key = self.input();
+                    if key.is_empty() {
+                        self.tell("Soloist API anahtarını gir.");
+                        return;
+                    }
+                    self.solo_request(Request::Setup(path, key, self.installed_digest.clone()));
+                }
                 View::Account if !self.login && !self.connected => {
                     let id = self.input();
                     if !auth::valid_client(&id) {
@@ -261,7 +457,7 @@ impl App {
             Action::Item(item) => {
                 if self.view == View::Lists {
                     self.navigate(View::Playlist(item.uri, item.title), 0)
-                } else if self.connected && !item.uri.is_empty() {
+                } else if (self.connected || self.solo.enabled()) && !item.uri.is_empty() {
                     self.send(Command::Play(item.uri));
                 } else {
                     self.search(format!("{} {}", item.title, item.artist))
@@ -323,6 +519,9 @@ impl App {
     }
     fn sync_edit(&mut self, w: i32) {
         let rect = match self.view {
+            View::Soloist if !self.mini && matches!(self.solo.mode, Mode::Off | Mode::Failed) => {
+                Some(Rect(273, 285, w - 512, 24))
+            }
             View::Account if !self.connected && !self.login && !self.mini => {
                 Some(Rect(276, 231, w - 484, 24))
             }
@@ -331,6 +530,23 @@ impl App {
         };
         unsafe {
             if let Some(Rect(x, y, width, height)) = rect {
+                let new_view = self.edit_view.as_ref() != Some(&self.view);
+                if new_view {
+                    SetWindowTextW(self.edit, wide("").as_ptr());
+                    let secret = self.view == View::Soloist;
+                    SendMessageW(
+                        self.edit,
+                        EM_SETPASSWORDCHAR,
+                        if secret { 0x25cf } else { 0 },
+                        0,
+                    );
+                    SendMessageW(
+                        self.edit,
+                        EM_SETLIMITTEXT,
+                        if secret { 2048 } else { 256 },
+                        0,
+                    );
+                }
                 if self.edit_rect != rect {
                     SetWindowPos(
                         self.edit,
@@ -342,17 +558,19 @@ impl App {
                         SWP_NOZORDER | SWP_SHOWWINDOW,
                     );
                 }
-                if self.edit_view.as_ref() != Some(&self.view) {
+                if new_view {
                     let value = match &self.view {
                         View::Search(q) => q,
+                        View::Soloist => "",
                         _ => &self.client_id,
                     };
                     SetWindowTextW(self.edit, wide(value).as_ptr());
                     SetFocus(self.edit);
-                    SendMessageW(self.edit, 0xb1, 0, -1); // EM_SETSEL
+                    SendMessageW(self.edit, EM_SETSEL, 0, -1);
                     self.edit_view = Some(self.view.clone());
                 }
             } else if self.edit_rect.is_some() {
+                SetWindowTextW(self.edit, wide("").as_ptr());
                 ShowWindow(self.edit, SW_HIDE);
                 self.edit_view = None;
                 SetFocus(self.window);
@@ -390,6 +608,10 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             return 0;
         }
+        WM_COMMAND if (wp >> 16) as u16 == EN_CHANGE as u16 => {
+            keyboard::text_changed();
+            return 0;
+        }
         WM_CTLCOLOREDIT => {
             let dc = wp as HDC;
             SetTextColor(dc, rgb(INK));
@@ -415,6 +637,7 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             WM_TIMER => {
                 if IsIconic(window) != 0 {
+                    app.solo_events();
                     return Some(0);
                 }
                 let connected = app.connected;
@@ -473,7 +696,14 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     VK_LEFT => {
                         app.send(Command::Previous);
                     }
-                    VK_K if ctrl && !app.mini => app.navigate(View::Search(String::new()), 0),
+                    VK_K if ctrl && !app.mini => {
+                        if matches!(app.view, View::Search(_)) {
+                            SetFocus(app.edit);
+                            SendMessageW(app.edit, EM_SETSEL, 0, -1);
+                        } else {
+                            app.navigate(View::Search(String::new()), 0);
+                        }
+                    }
                     VK_M if ctrl => app.toggle_mini(),
                     _ => return None,
                 }
@@ -549,7 +779,7 @@ pub fn run() {
         );
         let mut res = Resources::default();
         SendMessageW(edit, WM_SETFONT, res.font(17, 400) as usize, 0);
-        SendMessageW(edit, 0xc5, 256, 0); // EM_SETLIMITTEXT
+        SendMessageW(edit, EM_SETLIMITTEXT, 256, 0);
         let mut app = App::new(hwnd, edit);
         app.tick();
         STATE.with(|s| s.replace(Some((app, res))));
@@ -559,9 +789,8 @@ pub fn run() {
         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
             if message.hwnd == edit
                 && message.message == WM_KEYDOWN
-                && matches!(message.wParam as u16, VK_RETURN | VK_ESCAPE)
+                && keyboard::handle(hwnd, edit, message.wParam as u16)
             {
-                SendMessageW(hwnd, WM_APP, message.wParam, 0);
                 continue;
             }
             TranslateMessage(&message);
@@ -627,6 +856,56 @@ mod tests {
                 )
                 .unwrap();
             }
+            app.click((62, 382));
+            assert_eq!(app.view, View::Soloist);
+            Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
+            GdiFlush();
+            assert!(matches!(
+                app.hit((300, 180)),
+                Some((_, Action::InstallSoloist))
+            ));
+            if let Some(path) = std::env::var_os("SPOTIRUST_SETUP_BGRA") {
+                std::fs::write(
+                    path,
+                    std::slice::from_raw_parts(pixels.cast::<u8>(), 1044 * 697 * 4),
+                )
+                .unwrap();
+            }
+            let (tx, rx) = mpsc::channel();
+            app.download = Some(rx);
+            tx.send(install::Event::Status("Test".into())).unwrap();
+            assert!(app.download_events());
+            Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
+            assert!(app.hit((300, 180)).is_none());
+            tx.send(install::Event::Done("soloist.exe".into(), "fixture".into()))
+                .unwrap();
+            assert!(app.download_events());
+            assert!(app.solo.path.is_some() && app.download.is_none());
+            assert_eq!(app.installed_digest.as_deref(), Some("fixture"));
+            assert_eq!(app.solo.mode, Mode::Off);
+            for mode in [
+                Mode::Off,
+                Mode::Starting,
+                Mode::Pairing,
+                Mode::Ready,
+                Mode::Active,
+                Mode::Failed,
+            ] {
+                app.solo.mode = mode;
+                for view in [
+                    View::Soloist,
+                    View::Home,
+                    View::Liked,
+                    View::Search(String::new()),
+                ] {
+                    app.navigate(view, 0);
+                    Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+                    if app.solo.enabled() {
+                        assert!(!app.targets.iter().any(|(_,action)|matches!(action,Action::Open(url) if url.starts_with("spotify:"))))
+                    }
+                }
+            }
+            app.solo.mode = Mode::Off;
             app.click((57, 190));
             assert_eq!(app.view, View::Search(String::new()));
             for v in [

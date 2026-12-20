@@ -2,7 +2,11 @@
 mod api;
 mod auth;
 mod draw;
+mod engine;
+mod install;
 mod local;
+mod protocol;
+mod soloist;
 mod ui;
 
 use std::{
@@ -89,6 +93,7 @@ enum View {
     Lists,
     Playlist(String, String),
     Account,
+    Soloist,
 }
 #[derive(Clone, Debug)]
 struct Page {

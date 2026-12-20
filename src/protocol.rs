@@ -1,0 +1,371 @@
+//! Spotify Soloist JSON commands and read-only projection of its playback state.
+use crate::{fail, Command, Item, Player, Result};
+use std::{
+    sync::mpsc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use windows::{
+    core::HSTRING,
+    Data::Json::JsonObject as Json,
+    Foundation::{TypedEventHandler, Uri},
+    Networking::Sockets::{
+        MessageWebSocket, MessageWebSocketMessageReceivedEventArgs, SocketMessageType,
+    },
+    Storage::Streams::DataWriter,
+};
+
+pub struct Socket {
+    inner: MessageWebSocket,
+    pub events: mpsc::Receiver<HSTRING>,
+}
+impl Socket {
+    pub fn connect(endpoint: &str) -> Result<Self> {
+        let inner = MessageWebSocket::new()?;
+        inner.Control()?.SetMessageType(SocketMessageType::Utf8)?;
+        inner.Control()?.SetMaxMessageSize(2 * 1024 * 1024)?;
+        let (tx, events) = mpsc::sync_channel(64);
+        let receiver = TypedEventHandler::<
+            MessageWebSocket,
+            MessageWebSocketMessageReceivedEventArgs,
+        >::new(move |_, args| {
+            let reader = args.ok()?.GetDataReader()?;
+            let line = reader.ReadString(reader.UnconsumedBufferLength()?)?;
+            let _ = tx.try_send(line);
+            Ok(())
+        });
+        inner.MessageReceived(&receiver)?;
+        inner
+            .ConnectAsync(&Uri::CreateUri(&endpoint.into())?)?
+            .join()?;
+        Ok(Self { inner, events })
+    }
+    pub fn send(&self, body: &str) -> Result<()> {
+        let stream = DataWriter::CreateDataWriter(&self.inner.OutputStream()?)?;
+        stream.WriteString(&body.into())?;
+        stream.StoreAsync()?.join()?;
+        stream.DetachStream()?;
+        Ok(())
+    }
+}
+impl Drop for Socket {
+    fn drop(&mut self) {
+        let _ = self.inner.Close();
+    }
+}
+
+pub const AUTH: &str = r#"{"type":"command","command":"get_auth_state"}"#;
+pub const STATE: &str = r#"{"type":"command","command":"get_state"}"#;
+pub const ACTIVATE: &str = r#"{"type":"command","command":"activate"}"#;
+
+pub fn playable(input: &str) -> Option<String> {
+    let input = input.trim();
+    let (kind, id) = if let Some(rest) = input.strip_prefix("spotify:") {
+        rest.split_once(':')?
+    } else {
+        let path = input
+            .strip_prefix("https://open.spotify.com/")?
+            .split(['?', '#'])
+            .next()?
+            .trim_end_matches('/');
+        let path = if path.starts_with("intl-") {
+            path.split_once('/')?.1
+        } else {
+            path
+        };
+        path.split_once('/')?
+    };
+    if !matches!(kind, "album" | "track" | "episode" | "playlist")
+        || id.len() != 22
+        || !id.bytes().all(|v| v.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    Some(format!("spotify:{kind}:{id}"))
+}
+pub fn command(cmd: &Command, playing: bool) -> Result<String> {
+    let (name, fields) = match cmd {
+        Command::Toggle => (if playing { "pause" } else { "play" }, String::new()),
+        Command::Previous => ("skip_prev", String::new()),
+        Command::Next => ("skip_next", String::new()),
+        Command::Seek(ms) => ("seek", format!(r#","position_ms":{ms}"#)),
+        Command::Volume(v) => ("set_volume", format!(r#","volume":{}"#, (*v).min(100))),
+        Command::Play(input) => {
+            let uri =
+                playable(input).ok_or_else(|| fail("Bu Spotify bağlantısı desteklenmiyor."))?;
+            ("play", format!(r#","uri":"{uri}""#))
+        }
+        _ => return Err(fail("Desteklenmeyen oynatma komutu.")),
+    };
+    Ok(format!(
+        r#"{{"type":"command","command":"{name}"{fields}}}"#
+    ))
+}
+
+fn nested(o: &Json, path: &str) -> Option<Json> {
+    path.split('.')
+        .try_fold(o.clone(), |obj, key| obj.GetNamedObject(&key.into()).ok())
+}
+fn text(o: &Json, key: &str) -> String {
+    o.GetNamedString(&key.into())
+        .unwrap_or_default()
+        .to_string()
+}
+fn name(entity: &Json) -> Option<String> {
+    Some(text(&nested(entity, "decorations.identity")?, "name"))
+}
+fn song(json: &Json) -> Option<Player> {
+    let entity = nested(json, "item")?;
+    let uri = text(&entity, "uri");
+    let title = name(&entity)?;
+    if title.is_empty() {
+        return None;
+    }
+    let details = nested(&entity, "decorations")?;
+    let artist = details
+        .GetNamedArray(&"creators".into())
+        .ok()
+        .map(|rows| {
+            (0..rows.Size().unwrap_or(0))
+                .filter_map(|n| name(&nested(&rows.GetObjectAt(n).ok()?, "entity")?))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
+    let album = nested(&details, "parent.entity")
+        .and_then(|e| name(&e))
+        .unwrap_or_default();
+    let art = nested(&details, "visual_identity")
+        .and_then(|vis| vis.GetNamedArray(&"cover".into()).ok())
+        .and_then(|rows| {
+            (0..rows.Size().ok()?)
+                .filter_map(|i| rows.GetObjectAt(i).ok())
+                .find(|img| text(img, "url").starts_with("https://i.scdn.co/image/"))
+        })
+        .map(|img| text(&img, "url"))
+        .unwrap_or_default();
+    let duration = nested(&details, "playback")
+        .and_then(|p| p.GetNamedNumber(&"duration_ms".into()).ok())
+        .unwrap_or(0.) as u32;
+    let playing = text(json, "status") == "playing";
+    let position = nested(json, "position")
+        .map(|p| {
+            let anchor = p.GetNamedNumber(&"position_ms".into()).unwrap_or(0.);
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as f64;
+            let stamp = p.GetNamedNumber(&"timestamp_ms".into()).unwrap_or(now);
+            let speed = if playing {
+                p.GetNamedNumber(&"speed".into()).unwrap_or(1.)
+            } else {
+                0.
+            };
+            (anchor
+                + if stamp > 0. {
+                    (now - stamp).max(0.) * speed
+                } else {
+                    0.
+                }) as u32
+        })
+        .unwrap_or(0)
+        .min(duration);
+    let volume = json
+        .GetNamedNumber(&"volume".into())
+        .ok()
+        .map(|v| v.clamp(0., 100.) as u32);
+    Some(Player {
+        item: Item {
+            title,
+            artist,
+            album,
+            art,
+            uri,
+            duration,
+        },
+        position,
+        playing,
+        volume,
+        device: "Spotirust".into(),
+        cover: None,
+    })
+}
+
+pub enum Update {
+    Auth(bool, bool),
+    Playback(Option<Player>, bool),
+    Changed,
+    Rejected,
+    Ignore,
+}
+pub fn parse(line: &HSTRING) -> Result<Update> {
+    let data = Json::Parse(line)?;
+    let active = || data.GetNamedBoolean(&"is_active".into()).unwrap_or(false);
+    Ok(match text(&data, "type").as_str() {
+        "auth_state" => Update::Auth(data.GetNamedBoolean(&"logged_in".into())?, active()),
+        "playback_state" => Update::Playback(song(&data), active()),
+        "track_changed" | "playback_changed" | "volume_changed" | "device_changed"
+        | "position_sync" => Update::Changed,
+        "error" => Update::Rejected,
+        _ => Update::Ignore,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn parses_shared_links_without_tracking_parameters() {
+        let id = "0123456789abcdefghijAB";
+        for k in ["playlist", "album", "track", "episode"] {
+            let expected = format!("spotify:{k}:{id}");
+            assert_eq!(
+                playable(&format!(
+                    "https://open.spotify.com/intl-tr/{k}/{id}?si=test"
+                )),
+                Some(expected.clone())
+            );
+            assert_eq!(playable(&expected), Some(expected.clone()));
+            assert!(playable(&format!("https://other.example/{k}/{id}")).is_none());
+        }
+        assert!(playable("spotify:track:bad\"").is_none());
+        assert!(playable("spotify:album:short").is_none());
+    }
+    #[test]
+    fn command_shape_and_bounds() {
+        for (cmd, key, val) in [
+            (Command::Volume(130), "volume", 100.),
+            (Command::Seek(7000), "position_ms", 7000.),
+        ] {
+            let json = Json::Parse(&command(&cmd, false).unwrap().into()).unwrap();
+            assert_eq!(json.GetNamedNumber(&key.into()).unwrap(), val);
+        }
+        assert!(command(&Command::Toggle, true)
+            .unwrap()
+            .contains("\"pause\""));
+        assert!(command(&Command::Play("bad".into()), false).is_err());
+    }
+    #[test]
+    fn projects_nested_metadata() {
+        let data = r#"{"type":"playback_state","is_active":true,"status":"paused","item":{"uri":"spotify:track:0123456789abcdefghijAB","decorations":{"identity":{"name":"Kıyı"},"creators":[{"entity":{"decorations":{"identity":{"name":"A"}}}}],"parent":{"entity":{"decorations":{"identity":{"name":"Ada"}}}},"playback":{"duration_ms":200000}}},"position":{"position_ms":12345},"volume":45}"#;
+        let Update::Playback(Some(p), true) = parse(&data.into()).unwrap() else {
+            panic!()
+        };
+        assert_eq!(p.item.title, "Kıyı");
+        assert_eq!(p.item.artist, "A");
+        assert_eq!(p.item.album, "Ada");
+        assert_eq!(p.position, 12345);
+        assert_eq!(p.volume, Some(45));
+        assert!(!p.playing);
+    }
+    // Minimal local RFC 6455 test peer. It only accepts the two short frames below.
+    fn serve_fixture(listener: std::net::TcpListener) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use windows::Security::Cryptography::{
+            Core::HashAlgorithmProvider, CryptographicBuffer as Crypto,
+        };
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let headers = BufReader::new(&stream)
+            .lines()
+            .map(|l| l.unwrap())
+            .take_while(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+        let key = headers
+            .iter()
+            .find_map(|s| {
+                let (name, value) = s.split_once(':')?;
+                name.eq_ignore_ascii_case("Sec-WebSocket-Key")
+                    .then(|| value.trim())
+            })
+            .unwrap();
+        let nonce = format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+        let bytes = Crypto::CreateFromByteArray(nonce.as_bytes()).unwrap();
+        let digest = HashAlgorithmProvider::OpenAlgorithm(&"SHA1".into())
+            .unwrap()
+            .HashData(&bytes)
+            .unwrap();
+        let accept = Crypto::EncodeToBase64String(&digest).unwrap();
+        write!(stream,"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").unwrap();
+        fn reply(s: &mut std::net::TcpStream, json: &str) {
+            let size = json.len();
+            if size < 126 {
+                s.write_all(&[129, size as u8]).unwrap()
+            } else {
+                s.write_all(&[129, 126, (size >> 8) as u8, size as u8])
+                    .unwrap()
+            }
+            s.write_all(json.as_bytes()).unwrap()
+        }
+        reply(
+            &mut stream,
+            r#"{"type":"auth_state","logged_in":true,"is_active":false}"#,
+        );
+        for expected in [ACTIVATE, STATE] {
+            let mut header = [0u8; 6];
+            stream.read_exact(&mut header).unwrap();
+            assert_eq!(header[0], 129);
+            assert_eq!(header[1], 128 + expected.len() as u8);
+            let mut data = vec![0u8; expected.len()];
+            stream.read_exact(&mut data).unwrap();
+            for (i, b) in data.iter_mut().enumerate() {
+                *b ^= header[2 + i % 4]
+            }
+            assert_eq!(data, expected.as_bytes());
+            reply(
+                &mut stream,
+                r#"{"type":"playback_state","is_active":true,"status":"playing","volume":43,"item":{"decorations":{"identity":{"name":"Kıyı"}}}}"#,
+            )
+        }
+        let mut closing = [0u8; 2];
+        let _ = stream.read(&mut closing);
+    }
+    #[test]
+    fn socket_loopback() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || serve_fixture(listener));
+        let init = unsafe { crate::RoInitialize(crate::RO_INIT_MULTITHREADED) }.is_ok();
+        {
+            let socket = Socket::connect(&format!("ws://127.0.0.1:{port}/")).unwrap();
+            let recv = || {
+                parse(
+                    &socket
+                        .events
+                        .recv_timeout(std::time::Duration::from_secs(4))
+                        .unwrap(),
+                )
+                .unwrap()
+            };
+            assert!(matches!(recv(), Update::Auth(true, false)));
+            for message in [ACTIVATE, STATE] {
+                socket.send(message).unwrap();
+                let Update::Playback(Some(p), true) = recv() else {
+                    panic!()
+                };
+                assert_eq!(p.item.title, "Kıyı");
+                assert!(p.playing)
+            }
+        }
+        server.join().unwrap();
+        if init {
+            unsafe { crate::RoUninitialize() }
+        }
+    }
+    #[test]
+    fn pairing_and_idle_events() {
+        assert!(matches!(
+            parse(&r#"{"type":"auth_state","logged_in":false}"#.into()).unwrap(),
+            Update::Auth(false, false)
+        ));
+        assert!(matches!(
+            parse(&r#"{"type":"playback_state","status":"idle","item":{}}"#.into()).unwrap(),
+            Update::Playback(None, false)
+        ));
+        assert!(matches!(
+            parse(&r#"{"type":"position_sync"}"#.into()).unwrap(),
+            Update::Changed
+        ));
+    }
+}
