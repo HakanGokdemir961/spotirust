@@ -1,0 +1,148 @@
+#![windows_subsystem = "windows"]
+mod api;
+mod auth;
+mod draw;
+mod local;
+mod ui;
+
+use std::{
+    ptr::null,
+    ptr::null_mut,
+    sync::{atomic::AtomicBool, mpsc, Arc},
+    time::Instant,
+};
+use windows::{
+    core::{Error, HRESULT},
+    Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
+};
+use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+
+type Result<T> = windows::core::Result<T>;
+fn fail(message: &str) -> Error {
+    Error::new(HRESULT(0x80004005u32 as i32), message)
+}
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+fn open(url: &str) -> Result<()> {
+    if ![
+        "https://accounts.spotify.com/",
+        "https://developer.spotify.com/",
+        "https://open.spotify.com/",
+        "spotify:",
+    ]
+    .iter()
+    .any(|base| url.starts_with(base))
+    {
+        return Err(fail("Bağlantı geçersiz."));
+    }
+    let result = unsafe {
+        ShellExecuteW(
+            null_mut(),
+            null(),
+            wide(url).as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result as usize <= 32 {
+        Err(fail("Bağlantı açılamadı. Spotify kurulumunu kontrol et."))
+    } else {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Item {
+    title: String,
+    artist: String,
+    album: String,
+    duration: u32,
+    uri: String,
+    art: String,
+}
+#[derive(Clone, Debug, Default)]
+struct Player {
+    item: Item,
+    playing: bool,
+    position: u32,
+    volume: Option<u32>,
+    device: String,
+    cover: Option<Arc<[u8]>>,
+}
+impl Player {
+    fn progress(&self, since: Instant) -> u32 {
+        let delta = if self.playing {
+            since.elapsed().as_millis() as u32
+        } else {
+            0
+        };
+        self.position.saturating_add(delta).min(self.item.duration)
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum View {
+    Home,
+    Search(String),
+    Liked,
+    Lists,
+    Playlist(String, String),
+    Account,
+}
+#[derive(Clone, Debug)]
+struct Page {
+    items: Vec<Item>,
+    more: bool,
+}
+#[derive(Clone, Debug)]
+enum Command {
+    Poll,
+    Toggle,
+    Next,
+    Previous,
+    Seek(u32),
+    Volume(u32),
+    Play(String),
+    Browse(View, u32),
+    Login(String),
+    Logout,
+}
+enum Reply {
+    Player(Option<Player>),
+    Page(Page),
+    Connected,
+    Disconnected,
+    Refresh,
+}
+type Answer = (bool, Command, Result<Reply>);
+type Sender = mpsc::SyncSender<Command>;
+
+fn worker(remote: bool, tx: mpsc::Sender<Answer>, cancel: Arc<AtomicBool>) -> Sender {
+    let (send, rx) = mpsc::sync_channel::<Command>(8);
+    std::thread::spawn(move || {
+        // WinRT async operations are joined only on worker threads, never on the UI thread.
+        let initialized = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
+        {
+            let mut local = local::Local::default();
+            let mut web = api::Web::default();
+            for command in rx {
+                let result = if remote {
+                    web.handle(&command, &cancel)
+                } else {
+                    local.handle(&command)
+                };
+                if tx.send((remote, command, result)).is_err() {
+                    break;
+                }
+            }
+        }
+        if initialized {
+            unsafe { RoUninitialize() }
+        }
+    });
+    send
+}
+fn main() {
+    ui::run()
+}
