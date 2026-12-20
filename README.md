@@ -1,12 +1,30 @@
 # Spotirust
 
-Windows için Rust ile yazılmış Türkçe Spotify kumandası. Açık Spotify oturumunu küçük bir pencereden yönetebilir, hesabını bağladığında müzik kitaplığına göz atabilirsin. Ses, Spotify uygulamasından veya etkin Spotify Connect cihazından gelir. Spotirust bağımsız ses akışı sağlamaz.
+Windows için Rust ile yazılmış Türkçe Spotify arayüzü. v0.2.1 ile Spotify masaüstünü kapatıp sesi resmî Spotify Soloist üzerinden aynı bilgisayardan alabilirsin. Masaüstü kumandası ve Spotify Connect modları da kullanılabilir.
 
 [Windows x64 sürümleri](https://github.com/HakanGokdemir961/spotirust/releases) · [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
 
 ![Spotirust ana ekranı](preview.png)
 
-## Başlangıç
+## Spotify masaüstü kapalıyken dinleme
+
+1. Spotirust’ta **Soloist → İndir ve kur** düğmesine bas. Uygulama Windows x64 ZIP’ini doğrudan Spotify’dan indirir, içindeki `soloist.exe` dosyasını çıkarır ve seçer. Otomatik indirme başarısız olursa **Resmî sayfa** üzerinden paketi indirip çıkar ve **Dosya seç** ile dosyayı göster.
+2. Premium hesabınla [Soloist API anahtarı](https://developer.spotify.com/dashboard/soloist) oluştur. Anahtarı yalnızca Spotirust’ın Soloist alanına yapıştır ve **Kaydet ve başlat** düğmesine bas. Web API Client ID ayrı bir değerdir.
+3. Telefon ve bilgisayar aynı yerel ağdayken telefonda Spotify’ı aç. Cihaz listesinden **Spotirust**’ı seç. İlk [eşleştirme](https://developer.spotify.com/personal/documentation/soloist/concepts/authentication) tamamlandığında telefondaki uygulamayı kapatabilirsin.
+4. **Ara** alanına bir Spotify parça, albüm, bölüm veya çalma listesi bağlantısı yapıştırıp Enter’a bas. Bağlantıdan çalmak için Web API girişi gerekmez. İsimle arama, beğeniler ve çalma listelerini görüntülemek için **Hesap** bölümünden Web API’yi bağla.
+
+![Soloist kurulum ekranı](soloist.png)
+
+### Otomatik başlatma ve gizlilik
+
+- Spotirust, anahtarı ve seçtiğin dosyanın yoluyla özetini Windows Kimlik Bilgileri Yöneticisi’ne kaydeder. Soloist her açılışta bu dosyayla arka planda çalışır. Spotirust kapandığında başlattığı Soloist işlemi de kapanır. Dosya değiştiğinde tekrar seçmen ve anahtarını girmen gerekir.
+- [Soloist komut satırı](https://developer.spotify.com/personal/documentation/soloist/reference/command-line) anahtarı başlangıç parametresi olarak alır. İşlem komut satırını görebilen yazılımlar anahtarı okuyabilir. Bu bilgiyi içeren ekran görüntülerini veya işlem günlüklerini paylaşma.
+- [Yerel WebSocket](https://developer.spotify.com/personal/documentation/soloist/reference/websocket-api) yalnızca 127.0.0.1 üzerinde rastgele bir port kullanır. Soloist bu bağlantılarda kimlik doğrulamaz. Bilgisayarındaki diğer işlemler de oynatmayı kontrol edebilir.
+- **Durdur ve anahtarı unut** kayıtlı anahtarı kaldırır. Spotify’daki anahtarı iptal etmez. Soloist eşleştirmesi `%LOCALAPPDATA%\Spotirust\Soloist\data` klasöründe korunur. Oynatma önbelleği 256 MB ile sınırlandırılır.
+- Spotify’ın [resmî Windows x64 paketi](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates) ayrı indirilir. Spotirust yalnızca `soloist.exe` dosyasını Windows’un `tar.exe` aracıyla açar ve `%LOCALAPPDATA%\Spotirust\Soloist\bin` altında dosya özetine göre ayrı bir dizine koyar. İndirmenin ardından dosya çalıştırılmaz. **Kaydet ve başlat** ile ilk çalıştırma yapılır.
+- Spotify sürümün süresinin dolduğunu bildirirse **İndir ve kur** veya **Tekrar indir** ile güncel paketi al ve anahtarını tekrar gir. İndirme hatasında mevcut kurulum korunur.
+
+## Spotify masaüstü ile kullanım
 
 1. Sürümler sayfasından `spotirust.exe` dosyasını indir veya aşağıdaki komutlarla derle.
 2. Windows için Spotify masaüstü uygulamasında bir şarkı başlat.
@@ -29,17 +47,33 @@ Yerel mod ek geliştirici ayarı istemez. Uygulama içinde arama ve kitaplık i�
 3. Spotirust’ta **Hesap** ekranına yalnızca **Client ID** değerini yapıştır. İstersen `SPOTIFY_CLIENT_ID` ortam değişkenini de kullanabilirsin.
 4. **Bağlan** düğmesine bas ve tarayıcıda Spotify izinlerini inceleyip onayla. Spotify’da bir cihaz etkinleştir. Listede bir parçaya tıklamak o cihazda tek parçalık oynatma başlatır.
 
-Giriş [Authorization Code + PKCE](https://developer.spotify.com/personal/documentation/web-api/concepts/authorization-code-pkce-flow) kullanır. Client Secret veya parola girme. Oturum anahtarları ve en fazla 25 parçalık geçmiş yalnızca bellekte tutulur. Hesap bağlantısını kesmek yerel oturumu temizler. Kalıcı izinleri [Spotify hesabından](https://www.spotify.com/account/apps/) kaldırabilirsin.
+Giriş [Authorization Code + PKCE](https://developer.spotify.com/personal/documentation/web-api/concepts/authorization-code-pkce-flow) kullanır. Client Secret veya parola girme. Web API oturum anahtarları ve en fazla 25 parçalık geçmiş yalnızca bellekte tutulur. Hesap bağlantısını kesmek Web API oturumunu temizler. Soloist ayrı yönetilir. Kalıcı izinleri [Spotify hesabından](https://www.spotify.com/account/apps/) kaldırabilirsin.
 
 ## Kısayollar
 
-Pencere odaktayken ve metin yazmıyorken kullanılır.
+Arama, Client ID ve Soloist anahtarı alanlarında aşağıdaki kısayollar çalışır.
+
+| Tuş | İşlev |
+| --- | --- |
+| Ctrl + A | Tüm metni seç |
+| Ctrl + C / X / V | Kopyala, kes veya yapıştır |
+| Ctrl + Z | Son düzenlemeyi geri al |
+| Ctrl + Y veya Ctrl + Shift + Z | Geri alınan düzenlemeyi yinele |
+| Ctrl + Sol / Sağ | Önceki veya sonraki kelimeye git |
+| Ctrl + Shift + Sol / Sağ | Kelime kelime seç |
+| Ctrl + Backspace / Delete | Seçimi veya soldaki / sağdaki kelimeyi sil |
+| Home / End | Başa veya sona git. Shift ile birlikte metni seç |
+| Enter | Alandaki işlemi onayla |
+
+Soloist anahtarı gizlidir. Bu alana yapıştırabilir ve seçili metni değiştirebilirsin. Kopyalama ve kesme kapalıdır.
+
+Metin yazarken Ctrl + K, Ctrl + M ve Esc de çalışır. Boşluk ve yön tuşları bu sırada metin kutusunu kontrol eder.
 
 | Tuş | İşlev |
 | --- | --- |
 | Boşluk | Oynat veya duraklat |
 | Sol / Sağ | Önceki / sonraki parça |
-| Ctrl + K | Aramayı aç |
+| Ctrl + K | Aramayı aç veya mevcut arama metnini seç |
 | Ctrl + M | Her zaman üstte kalan mini oynatıcıya geç veya geri dön |
 | Esc | Mini oynatıcıdan çık veya ana ekrana dön |
 
@@ -61,7 +95,7 @@ Yerel medya oturumunu komut göndermeden sınamak için Spotify’da müzik aç�
 ## Tasarım ve sınırlar
 
 - Arayüz Win32, GDI ve GDI+ kullanır. Ağ ve yerel medya çağrılarını ayrı iş parçacıkları yürütür.
-- Son kapak bellekte yeniden kullanılır. Oynatıcı durumu normalde yerel modda 3, Web API modunda 8 saniyede bir güncellenir. Pencere simge durumundayken yeni periyodik sorgu gönderilmez.
+- Son kapak bellekte yeniden kullanılır. Oynatıcı durumu normalde yerel modda 3, Web API modunda 8 saniyede bir güncellenir. Pencere simge durumundayken bu iki modun periyodik sorguları durur. Soloist modunda yerel WebSocket üzerinden olaylar ve bağlantı durumu takip edilir.
 - Yerel mod yalnızca Windows’un erişime açtığı Spotify masaüstü oturumunu arar. Web tarayıcısı oturumlarını denetlemez. Erişim reddedilirse Hesap ekranından Spotify Connect’i deneyebilirsin.
 - Listelerde müzik parçaları gösterilir. Podcast bölümleri, erişilemeyen öğeler ve Spotify kimliği olmayan yerel dosyalar atlanır. Liste düzenleme desteklenmez.
 
