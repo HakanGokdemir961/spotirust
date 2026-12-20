@@ -95,6 +95,7 @@ Yerel medya oturumunu komut göndermeden sınamak için Spotify’da müzik aç�
 ## Tasarım ve sınırlar
 
 - Arayüz Win32, GDI ve GDI+ kullanır. Ağ ve yerel medya çağrılarını ayrı iş parçacıkları yürütür.
+- Ekran geçişleri, vurgular, bildirimler ve ilerleme çubuğu yumuşak animasyonlarla çizilir. Animasyon zamanlayıcısı yalnızca hareket varken 60 FPS çalışır. Pencere boştayken veya simge durumundayken ek işlemci yükü oluşmaz.
 - Son kapak bellekte yeniden kullanılır. Oynatıcı durumu normalde yerel modda 3, Web API modunda 8 saniyede bir güncellenir. Pencere simge durumundayken bu iki modun periyodik sorguları durur. Soloist modunda yerel WebSocket üzerinden olaylar ve bağlantı durumu takip edilir.
 - Yerel mod yalnızca Windows’un erişime açtığı Spotify masaüstü oturumunu arar. Web tarayıcısı oturumlarını denetlemez. Erişim reddedilirse Hesap ekranından Spotify Connect’i deneyebilirsin.
 - Listelerde müzik parçaları gösterilir. Podcast bölümleri, erişilemeyen öğeler ve Spotify kimliği olmayan yerel dosyalar atlanır. Liste düzenleme desteklenmez.

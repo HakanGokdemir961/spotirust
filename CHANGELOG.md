@@ -1,5 +1,28 @@
 # Sürüm notları
 
+## v0.2.2
+
+### Yenilikler
+
+- **Yumuşak ekran geçişleri.** Ekranlar arasında geçerken içerik yumuşakça belirip yukarı kayar. Mini oynatıcıya geçiş de aynı şekilde canlandırılır.
+- **Kayan kenar çubuğu vurgusu.** Seçili öğenin vurgusu öğeler arasında kayarak ilerler. Üzerine gelme vurguları yumuşakça açılıp kapanır.
+- **Canlı düğmeler ve listeler.** Düğmeler, liste satırları ve Hızlı erişim kartları üzerine gelince renk geçişiyle tepki verir. Kartlar hafifçe yükselir. Liste satırları sayfa açılırken sırayla belirir.
+- **Kayan bildirimler.** Bildirimler aşağıdan kayarak ve belirerek gelir.
+- **Müzikle hareket eden arayüz.** Müzik çalarken logodaki ekolayzer çubukları hareket eder, ana ekrandaki plak döner ve **Çalıyor** yazısı nabız gibi atar. Parça değişince başlık yumuşak geçişle yenilenir.
+- **Akıcı ilerleme çubuğu.** İlerleme çubuğu çalarken saniye saniye zıplamak yerine akıcı ilerler. Arama topuzu üzerine gelince büyür, ses seviyesi çubuğu yeni değere kayar.
+- **Boşta ek yük yok.** Animasyonlar yalnızca hareket varken 60 FPS zamanlayıcı kullanır. Pencere boştayken veya simge durumundayken ek işlemci yükü oluşmaz.
+
+### Windows x64 kurulumu
+
+1. Aşağıdaki **spotirust.exe** dosyasını indir. Önceki sürüm açıksa kapatıp yeni dosyayı çalıştır.
+2. Soloist kurulumun ve kayıtlı anahtarın korunur. Ek bir kurulum adımı gerekmez.
+
+Soloist’i ilk kez kuruyorsan **Soloist → İndir ve kur** seçeneğini kullan ve [kişisel Soloist anahtarını](https://developer.spotify.com/dashboard/soloist) uygulamaya yapıştır. Spotify masaüstünü kumanda etmek için Soloist gerekmez.
+
+### Test durumu
+
+TEST_DURUMU_YER_TUTUCU
+
 ## v0.2.1
 
 ### Yenilikler
