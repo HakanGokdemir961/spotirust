@@ -39,6 +39,7 @@ impl App {
                 View::Home => "Şimdi çalıyor",
                 View::Liked => "Beğenilen şarkılar",
                 View::Lists => "Çalma listeleri",
+                View::Soloist => "Soloist",
                 View::Account => "Spotify bağlantısı",
                 View::Search(_) => "Ara",
                 View::Playlist(_, name) => name,
@@ -53,6 +54,7 @@ impl App {
             );
             match self.view {
                 View::Home => self.home(c, w, h),
+                View::Soloist => self.soloist(c, w),
                 View::Account => self.account(c, w),
                 _ => self.library(c, w, h),
             }
@@ -80,6 +82,7 @@ impl App {
             ("\u{eb51}", "Beğenilenler", View::Liked),
             ("\u{e8fd}", "Çalma listeleri", View::Lists),
             ("\u{e77b}", "Hesap", View::Account),
+            ("\u{e7f6}", "Soloist", View::Soloist),
         ]
         .into_iter()
         .enumerate()
@@ -105,7 +108,7 @@ impl App {
             c.icon(Rect(20, y, 32, 43), glyph, 18, color);
             c.text(Rect(60, y, 126, 43), label, 15, 600, color);
         }
-        if h > 660 {
+        if h > 672 {
             c.text(Rect(24, h - 238, 160, 25), "Ctrl + K     Ara", 13, 400, DIM);
             c.text(
                 Rect(24, h - 214, 160, 25),
@@ -116,11 +119,13 @@ impl App {
             );
         }
         c.fill(Rect(20, h - 183, SIDE - 40, 1), LINE);
-        let active = self.connected || self.player.is_some();
+        let active = self.solo.mode.paired() || self.connected || self.player.is_some();
         c.circle(29, h - 155, 4, if active { GREEN } else { DIM });
         c.text(
             Rect(44, h - 168, 145, 24),
-            if self.connected {
+            if self.solo.enabled() {
+                "Soloist"
+            } else if self.connected {
                 "Spotify Connect"
             } else {
                 "Yerel mod"
@@ -130,10 +135,19 @@ impl App {
             INK,
         );
         let r = Rect(24, h - 143, 164, 26);
-        let hot = self.target(r, Action::Go(View::Account));
+        let hot = self.target(
+            r,
+            Action::Go(if self.solo.enabled() {
+                View::Soloist
+            } else {
+                View::Account
+            }),
+        );
         c.text(
             r,
-            if self.connected {
+            if self.solo.enabled() {
+                self.solo.mode.label()
+            } else if self.connected {
                 "Bağlantıyı yönet"
             } else {
                 "Spotify hesabını bağla"
@@ -173,11 +187,27 @@ impl App {
                 p.item.artist.as_str(),
                 p.item.album.as_str(),
             )
-        } else {
+        } else if self.solo.enabled() {
+            (
+                self.solo.mode.label(),
+                "Spotify Soloist",
+                if self.solo.mode.paired() {
+                    "Bir bağlantı yapıştır veya şarkı ara."
+                } else {
+                    "Kurulumu Soloist ekranında tamamla."
+                },
+            )
+        } else if self.connected {
             (
                 "Müziğini başlat",
-                "Spotify’da bir şarkı aç.",
-                "Oynatıcı otomatik bağlanır.",
+                "Spotify Connect",
+                "Bir cihazda oynatmayı başlat.",
+            )
+        } else {
+            (
+                "Bilgisayarında çal",
+                "Spotify masaüstünü kapatabilirsin.",
+                "Soloist kurulumu için Premium gerekir.",
             )
         };
         c.text(
@@ -189,15 +219,23 @@ impl App {
         );
         c.text(Rect(tx, cy - 13, tw, 26), artist, 18, 600, INK);
         c.text(Rect(tx, cy + 16, tw, 24), album, 15, 400, DIM);
-        let action = match p {
-            Some(v) if !v.item.uri.is_empty() => Action::Open(v.item.uri),
-            Some(v) => Action::Item(v.item),
-            None => open_spotify(),
+        let action = if self.solo.enabled() || (p.is_none() && !self.connected) {
+            Action::Go(View::Soloist)
+        } else {
+            match p {
+                Some(v) if !v.item.uri.is_empty() => Action::Open(v.item.uri),
+                Some(v) => Action::Item(v.item),
+                None => open_spotify(),
+            }
         };
         self.button(
             c,
             Rect(tx, cy + 57, 148, 37),
-            if self.player.is_none() {
+            if self.solo.enabled() {
+                "Soloist ayarları"
+            } else if self.player.is_none() && !self.connected {
+                "Soloist’i kur"
+            } else if self.player.is_none() {
                 "Spotify’ı aç"
             } else if self.connected {
                 "Spotify’da aç"
@@ -255,6 +293,227 @@ impl App {
             }
         }
     }
+    fn soloist(&mut self, c: &mut Canvas, w: i32) {
+        let tx = X + 24;
+        let width = w - X - 32;
+        let tw = width - 48;
+        let mode = self.solo.mode;
+        c.round(Rect(X, 84, width, 354), 16, PANEL);
+        if matches!(mode, Mode::Off | Mode::Failed) {
+            c.text(
+                Rect(tx, 99, tw, 30),
+                "Spotify masaüstü kapalıyken dinle",
+                21,
+                700,
+                INK,
+            );
+            let busy = self.download.is_some();
+            let automatic = self.installed_digest.is_some();
+            let instruction = if busy {
+                "1. Soloist paketi Spotify’dan alınıyor. Pencereyi açık tut."
+            } else if automatic {
+                "1. Soloist kuruldu ve seçildi. Şimdi anahtarını girebilirsin."
+            } else if self.solo.path.is_some() {
+                "1. Bilgisayarındaki soloist.exe seçildi."
+            } else {
+                "1. Soloist’i Spotify’dan otomatik indir veya bilgisayarından seç."
+            };
+            c.text(
+                Rect(tx, 132, tw, 25),
+                instruction,
+                15,
+                400,
+                if !busy && self.solo.path.is_some() {
+                    GREEN
+                } else {
+                    DIM
+                },
+            );
+            if busy {
+                c.round(Rect(tx, 166, tw - 146, 36), 16, ACTIVE);
+                c.center(
+                    Rect(tx, 166, tw - 146, 36),
+                    &self.download_status,
+                    14,
+                    600,
+                    GREEN,
+                );
+            } else {
+                self.button(
+                    c,
+                    Rect(tx, 166, 145, 36),
+                    if automatic {
+                        "Tekrar indir"
+                    } else {
+                        "İndir ve kur"
+                    },
+                    !automatic,
+                    Action::InstallSoloist,
+                );
+                self.button(
+                    c,
+                    Rect(tx + 156, 166, 118, 36),
+                    "Dosya seç",
+                    false,
+                    Action::SelectSoloist,
+                );
+            }
+            self.button(
+                c,
+                Rect(w - 192, 166, 136, 36),
+                "Resmî sayfa",
+                false,
+                Action::Open(soloist::DOWNLOAD.into()),
+            );
+            c.fill(Rect(tx, 218, tw, 1), LINE);
+            c.text(
+                Rect(tx, 231, tw - 157, 30),
+                "2. Premium hesabınla Soloist API anahtarı oluştur.",
+                15,
+                600,
+                INK,
+            );
+            self.button(
+                c,
+                Rect(w - 205, 228, 149, 33),
+                "Anahtar oluştur",
+                false,
+                Action::Open(soloist::KEY_PAGE.into()),
+            );
+            c.round(Rect(tx, 275, tw - 176, 44), 9, INPUT);
+            self.button(
+                c,
+                Rect(w - 220, 275, 164, 44),
+                "Kaydet ve başlat",
+                true,
+                Action::Submit,
+            );
+            c.text(
+                Rect(tx, 329, tw, 22),
+                "Anahtar Windows Kimlik Bilgileri Yöneticisi’ne kaydedilir.",
+                14,
+                400,
+                DIM,
+            );
+            c.text(
+                Rect(tx, 350, tw, 22),
+                "Soloist, Spotirust ile birlikte başlar ve kapanır.",
+                14,
+                400,
+                DIM,
+            );
+            if self.solo.saved && !busy {
+                self.button(
+                    c,
+                    Rect(tx, 386, 142, 36),
+                    "Yeniden dene",
+                    false,
+                    Action::RetrySoloist,
+                );
+            }
+            if mode == Mode::Failed && !busy {
+                self.button(
+                    c,
+                    Rect(tx + 154, 386, 172, 36),
+                    if self.solo.saved {
+                        "Kaydı kaldır"
+                    } else {
+                        "Yerel moda dön"
+                    },
+                    false,
+                    Action::DisableSoloist,
+                );
+            } else {
+                c.text(
+                    Rect(tx, 384, tw, 35),
+                    "3. Telefonda Spotify’ın cihaz listesinden Spotirust’ı seç.",
+                    15,
+                    600,
+                    GREEN,
+                );
+            }
+        } else {
+            let paired = mode.paired();
+            c.logo(tx, 132);
+            c.text(
+                Rect(tx + 44, 108, tw - 48, 45),
+                mode.label(),
+                24,
+                700,
+                GREEN,
+            );
+            let (first, second, third) = match mode {
+                Mode::Starting => (
+                    "Soloist arka planda başlatılıyor.",
+                    "İlk açılışta cihazı telefonundan eşleştireceksin.",
+                    "",
+                ),
+                Mode::Pairing => (
+                    "1. Telefon ve bilgisayar aynı yerel ağda olsun.",
+                    "2. Telefonunda Spotify’ı aç ve cihaz listesinden Spotirust’ı seç.",
+                    "3. Eşleştirme bitince telefonundaki uygulamayı kapatabilirsin.",
+                ),
+                _ => (
+                    "Müzik bu bilgisayarın varsayılan ses çıkışından çalar.",
+                    "Ara ekranına Spotify parça, albüm veya liste bağlantısı yapıştır.",
+                    "Metin araması ve kitaplık için Hesap bölümünden giriş yap.",
+                ),
+            };
+            for (i, line) in [first, second, third].into_iter().enumerate() {
+                c.text(Rect(tx, 171 + i as i32 * 36, tw, 32), line, 16, 400, INK);
+            }
+            if paired {
+                self.button(
+                    c,
+                    Rect(tx, 292, 182, 39),
+                    "Bağlantıdan çal",
+                    true,
+                    go_search(),
+                );
+                self.button(
+                    c,
+                    Rect(tx + 194, 292, 160, 39),
+                    if self.connected {
+                        "Kitaplığa git"
+                    } else {
+                        "Hesabı bağla"
+                    },
+                    false,
+                    Action::Go(if self.connected {
+                        View::Lists
+                    } else {
+                        View::Account
+                    }),
+                );
+            }
+            c.fill(Rect(tx, 350, tw, 1), LINE);
+            if self.solo.saved {
+                self.button(
+                    c,
+                    Rect(tx, 373, 224, 39),
+                    "Durdur ve anahtarı unut",
+                    false,
+                    Action::DisableSoloist,
+                );
+                c.text(
+                    Rect(tx + 238, 373, tw - 238, 39),
+                    "Soloist eşleştirmesi korunur.",
+                    14,
+                    400,
+                    DIM,
+                );
+            }
+        }
+        if !self.solo.problem.is_empty() {
+            c.text(
+                Rect(X, 445, width, 28),
+                &self.solo.problem,
+                14,
+                600,
+                0xffbd91,
+            );
+        }
+    }
     fn account(&mut self, c: &mut Canvas, w: i32) {
         let inner = w - X - 32;
         c.round(Rect(X, 87, inner, 346), 17, PANEL);
@@ -270,14 +529,18 @@ impl App {
             );
             c.text(
                 Rect(tx, 163, tw, 28),
-                "Müzik, Spotify’daki etkin cihazında çalar.",
+                if self.solo.enabled() {
+                    "Kitaplık bağlı. Oynatmayı Soloist yönetiyor."
+                } else {
+                    "Müzik, Spotify’daki etkin cihazında çalar."
+                },
                 16,
                 400,
                 INK,
             );
             c.text(
                 Rect(tx, 197, tw, 28),
-                "Çıkış yaptığında oturum bilgileri bellekten silinir.",
+                "Çıkış yaptığında Web API oturumu bellekten silinir.",
                 15,
                 400,
                 DIM,
@@ -336,7 +599,11 @@ impl App {
         }
         c.text(
             Rect(X, 448, inner, 26),
-            "Yerel modda Windows’taki Spotify uygulamasını giriş yapmadan kontrol edebilirsin.",
+            if self.solo.enabled() {
+                "Soloist anahtarı ayrı tutulur. Buraya Web API Client ID değerini gir."
+            } else {
+                "Yerel modda Windows’taki Spotify uygulamasını giriş yapmadan kontrol edebilirsin."
+            },
             14,
             400,
             DIM,
@@ -352,7 +619,9 @@ impl App {
             self.button(
                 c,
                 Rect(w - 168, 95, 136, 46),
-                if self.connected {
+                if self.solo.enabled() && !self.connected {
+                    "Bağlantıdan çal"
+                } else if self.connected {
                     "Ara"
                 } else {
                     "Spotify’da ara"
@@ -364,7 +633,13 @@ impl App {
             if !self.connected || matches!(&self.view,View::Search(q) if q.is_empty()) {
                 c.text(
                     Rect(X, top, width, 30),
-                    if self.connected {
+                    if self.solo.enabled() {
+                        if self.connected {
+                            "Şarkı ara veya bir Spotify bağlantısı yapıştırıp Enter’a bas."
+                        } else {
+                            "Parça, albüm veya liste bağlantısını yapıştırıp Enter’a bas."
+                        }
+                    } else if self.connected {
                         "Şarkı veya sanatçı adı yazıp Enter’a bas."
                     } else {
                         "Yerel modda arama sonuçları Spotify uygulamasında açılır."
@@ -402,7 +677,7 @@ impl App {
                 true,
                 Action::Go(View::Account),
             );
-            if !search {
+            if !search && !self.solo.enabled() {
                 let uri = if self.view == View::Liked {
                     "spotify:collection:tracks"
                 } else {
@@ -574,7 +849,11 @@ impl App {
             if active {
                 &p.item.artist
             } else {
-                "Spotify bekleniyor"
+                if self.solo.enabled() {
+                    self.solo.mode.label()
+                } else {
+                    "Spotify bekleniyor"
+                }
             },
             14,
             400,
@@ -593,7 +872,7 @@ impl App {
             let r = Rect(cx + delta - 21, cy - 21, 42, 42);
             let hot = self.target(
                 r,
-                if !active && !self.connected {
+                if !active && !self.connected && !self.solo.enabled() {
                     open_spotify()
                 } else {
                     Action::Send(cmd)
@@ -656,8 +935,25 @@ impl App {
                 );
             } else {
                 let r = Rect(end + 33, y + 50, 145, 24);
-                let hot = self.target(r, open_spotify());
-                c.text(r, "Spotify’ı aç", 13, 400, if hot { GREEN } else { DIM });
+                let hot = self.target(
+                    r,
+                    if self.solo.enabled() {
+                        Action::Go(View::Soloist)
+                    } else {
+                        open_spotify()
+                    },
+                );
+                c.text(
+                    r,
+                    if self.solo.enabled() {
+                        "Soloist"
+                    } else {
+                        "Spotify’ı aç"
+                    },
+                    13,
+                    400,
+                    if hot { GREEN } else { DIM },
+                );
             }
         }
     }
