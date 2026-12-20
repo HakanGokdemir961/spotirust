@@ -11,8 +11,11 @@ use windows_sys::Win32::{
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
+mod anim;
 mod keyboard;
 mod layout;
+pub(crate) use anim::mix;
+use anim::Anim;
 use soloist::{Event, Mode, Port, Request};
 use windows_sys::Win32::UI::Controls::{EM_SETLIMITTEXT, EM_SETPASSWORDCHAR, EM_SETSEL};
 #[derive(Clone, Debug)]
@@ -66,6 +69,8 @@ struct App {
     edit_view: Option<View>,
     edit_rect: Option<Rect>,
     client_id: String,
+    anim: Anim,
+    anim_timer: bool,
 }
 impl App {
     fn new(window: HWND, edit: HWND) -> Self {
@@ -109,9 +114,14 @@ impl App {
                 .ok()
                 .filter(|v| auth::valid_client(v))
                 .unwrap_or_default(),
+            anim: Anim::default(),
+            anim_timer: false,
         }
     }
     fn tell(&mut self, msg: impl Into<String>) {
+        if self.notice.is_none() {
+            self.anim.notice = Instant::now();
+        }
         self.notice = Some((msg.into(), Instant::now() + Duration::from_secs(5)));
     }
     fn send(&mut self, cmd: Command) -> bool {
@@ -148,6 +158,9 @@ impl App {
         self.more = false;
         self.offset = offset;
         self.scroll = 0;
+        if self.view != view {
+            self.anim.show();
+        }
         self.view = view;
         self.loading = self.connected
             && match &self.view {
@@ -468,6 +481,7 @@ impl App {
     }
 
     fn toggle_mini(&mut self) {
+        self.anim.show();
         unsafe {
             if self.mini {
                 let r = self.normal;
@@ -633,6 +647,18 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let dc = BeginPaint(window, &mut ps);
                 Canvas::paint(dc, w, h, res, |c| app.layout(c, w, h));
                 EndPaint(window, &ps);
+                if app.anim.busy() && !app.anim_timer && IsIconic(window) == 0 {
+                    app.anim.wake();
+                    app.anim_timer = SetTimer(window, anim::TIMER, anim::FRAME, None) != 0;
+                }
+                return Some(0);
+            }
+            WM_TIMER if wp == anim::TIMER => {
+                if IsIconic(window) != 0 || !app.anim.step() {
+                    KillTimer(window, anim::TIMER);
+                    app.anim_timer = false;
+                }
+                InvalidateRect(window, null(), 0);
                 return Some(0);
             }
             WM_TIMER => {
@@ -845,6 +871,7 @@ mod tests {
             assert!(!bmp.is_null());
             let old = SelectObject(dc, bmp);
             let mut app = App::new(null_mut(), null_mut());
+            app.anim.instant = true;
             let mut res = Resources::default();
             Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
             GdiFlush();

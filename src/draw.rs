@@ -109,6 +109,12 @@ impl Drop for Resources {
 pub struct Canvas<'a> {
     dc: HDC,
     resources: &'a mut Resources,
+    /// Opacity, 0..=1, applied by blending every color toward `backdrop`.
+    pub fade: f32,
+    /// Color that faded drawing blends into.
+    pub backdrop: u32,
+    /// Vertical offset added to everything drawn, for slide-in effects.
+    pub dy: i32,
 }
 impl<'a> Canvas<'a> {
     pub unsafe fn paint(
@@ -128,7 +134,13 @@ impl<'a> Canvas<'a> {
             SelectObject(dc, GetStockObject(DC_BRUSH));
             SelectObject(dc, GetStockObject(NULL_PEN));
             SetBkMode(dc, TRANSPARENT as i32);
-            let mut c = Canvas { dc, resources };
+            let mut c = Canvas {
+                dc,
+                resources,
+                fade: 1.,
+                backdrop: BG,
+                dy: 0,
+            };
             c.fill(Rect(0, 0, w, h), BG);
             draw(&mut c);
             BitBlt(target, 0, 0, w, h, dc, 0, 0, SRCCOPY);
@@ -137,6 +149,23 @@ impl<'a> Canvas<'a> {
         DeleteDC(dc);
         DeleteObject(bmp);
     }
+    /// Runs `draw` with the given opacity and vertical offset, then restores
+    /// the previous values.
+    pub fn layer(&mut self, fade: f32, dy: i32, draw: impl FnOnce(&mut Self)) {
+        let (old_fade, old_dy) = (self.fade, self.dy);
+        self.fade = old_fade * fade.clamp(0., 1.);
+        self.dy = old_dy + dy;
+        draw(self);
+        self.fade = old_fade;
+        self.dy = old_dy;
+    }
+    fn tone(&self, color: u32) -> u32 {
+        if self.fade >= 1. {
+            color
+        } else {
+            crate::ui::mix(self.backdrop, color, self.fade)
+        }
+    }
     pub fn fill(&self, r: Rect, color: u32) {
         self.round(r, 0, color)
     }
@@ -144,8 +173,9 @@ impl<'a> Canvas<'a> {
         if w <= 0 || h <= 0 {
             return;
         }
+        let y = y + self.dy;
         unsafe {
-            SetDCBrushColor(self.dc, rgb(color));
+            SetDCBrushColor(self.dc, rgb(self.tone(color)));
             if r == 0 {
                 FillRect(
                     self.dc,
@@ -164,7 +194,8 @@ impl<'a> Canvas<'a> {
     }
     pub fn circle(&self, x: i32, y: i32, r: i32, color: u32) {
         unsafe {
-            SetDCBrushColor(self.dc, rgb(color));
+            SetDCBrushColor(self.dc, rgb(self.tone(color)));
+            let y = y + self.dy;
             Ellipse(self.dc, x - r, y - r, x + r, y + r);
         }
     }
@@ -178,6 +209,7 @@ impl<'a> Canvas<'a> {
         align: u32,
     ) {
         let value = wide(text);
+        let y = y + self.dy;
         let mut rect = RECT {
             left: x,
             top: y,
@@ -186,7 +218,7 @@ impl<'a> Canvas<'a> {
         };
         unsafe {
             SelectObject(self.dc, self.resources.font(size, weight));
-            SetTextColor(self.dc, rgb(color));
+            SetTextColor(self.dc, rgb(self.tone(color)));
             DrawTextW(
                 self.dc,
                 value.as_ptr(),
@@ -211,7 +243,8 @@ impl<'a> Canvas<'a> {
         }
     }
     pub fn sleeve(&mut self, x: i32, y: i32, s: i32, data: Option<&Arc<[u8]>>) {
-        if let Some(bytes) = data {
+        // Cover art cannot be blended, so it only appears once mostly opaque.
+        if let Some(bytes) = data.filter(|_| self.fade > 0.6) {
             if self
                 .resources
                 .image
@@ -225,7 +258,7 @@ impl<'a> Canvas<'a> {
                     let mut g = null_mut();
                     if GdipCreateFromHDC(self.dc, &mut g) == 0 {
                         GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
-                        let ok = GdipDrawImageRectI(g, img.image, x, y, s, s) == 0;
+                        let ok = GdipDrawImageRectI(g, img.image, x, y + self.dy, s, s) == 0;
                         GdipDeleteGraphics(g);
                         if ok {
                             return;

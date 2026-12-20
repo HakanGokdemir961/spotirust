@@ -31,6 +31,7 @@ impl App {
     }
     pub(super) fn layout(&mut self, c: &mut Canvas, w: i32, h: i32) {
         self.targets.clear();
+        self.anim.live = false;
         if self.mini {
             self.controls(c, w, h, true);
         } else {
