@@ -1,0 +1,24 @@
+[package]
+name = "spotirust"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Native Rust controller and library browser for Spotify on Windows"
+repository = "https://github.com/HakanGokdemir961/spotirust"
+
+[dependencies]
+windows = { version = "0.62.2", features = [
+    "Win32_System_WinRT", "Data_Json", "Foundation", "Media_Control", "Security_Cryptography_Core",
+    "Storage_Streams", "Web_Http_Filters", "Web_Http_Headers"
+] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_System_Com", "Win32_Graphics_Gdi", "Win32_Graphics_GdiPlus", "Win32_System_LibraryLoader",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm"
+] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

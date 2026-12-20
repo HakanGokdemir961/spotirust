@@ -1,0 +1,9 @@
+/target/
+.env*
+*.pdb
+*.exe
+*.log
+.vs/
+.idea/
+*.local
+Thumbs.db
