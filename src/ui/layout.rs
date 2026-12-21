@@ -916,9 +916,51 @@ impl App {
                 DIM,
             );
             self.button(c, Rect(tx, 239, 110, 40), "İptal et", false, Action::Cancel);
+        } else if !self.client_setup {
+            c.text(
+                Rect(tx, 118, tw, 40),
+                "Spotify hesabınla giriş yap",
+                25,
+                700,
+                INK,
+            );
+            c.text(
+                Rect(tx, 173, tw, 26),
+                "Spotify’ın resmi giriş sayfası tarayıcıda açılır.",
+                16,
+                400,
+                INK,
+            );
+            c.text(
+                Rect(tx, 201, tw, 26),
+                "E-posta adresini ve şifreni yalnızca Spotify’a gir.",
+                15,
+                400,
+                DIM,
+            );
+            self.button(
+                c,
+                Rect(tx, 255, 235, 48),
+                "Spotify ile giriş yap",
+                true,
+                Action::Submit,
+            );
+            self.button(
+                c,
+                Rect(tx, 360, 190, 38),
+                "Bağlantı ayarları",
+                false,
+                Action::ClientSetup,
+            );
         } else {
-            c.text(Rect(tx, 106, tw, 36), "Hesabını bağla", 23, 700, INK);
-            c.text(Rect(tx,150,tw,24),"Kitaplık ve cihaz kontrolü için Spotify Premium ve bir Web API uygulaması gerekir.",15,400,DIM);
+            c.text(Rect(tx, 106, tw, 36), "Bağlantı ayarları", 23, 700, INK);
+            c.text(
+                Rect(tx, 150, tw, 24),
+                "Kendi Spotify uygulamanı kullanmak için Client ID gir.",
+                15,
+                400,
+                DIM,
+            );
             c.text(Rect(tx, 190, tw, 23), "Spotify Client ID", 14, 600, INK);
             c.round(Rect(tx, 221, w - X - 220, 45), 9, INPUT);
             self.button(
@@ -943,18 +985,18 @@ impl App {
                 false,
                 Action::Open("https://developer.spotify.com/dashboard".into()),
             );
-            c.text(
-                Rect(tx + 211, 369, tw - 211, 39),
-                "Bu Windows hesabında oturumun hatırlanır.",
-                14,
-                400,
-                DIM,
+            self.button(
+                c,
+                Rect(tx + 211, 369, 145, 39),
+                "Geri dön",
+                false,
+                Action::ClientSetup,
             );
         }
         c.text(
             Rect(X, 448, inner, 26),
             if self.solo.enabled() {
-                "Soloist anahtarı ayrı tutulur. Buraya Web API Client ID değerini gir."
+                "Soloist bağlantısı ayrı yönetilir."
             } else {
                 "Yerel modda Windows’taki Spotify uygulamasını giriş yapmadan kontrol edebilirsin."
             },

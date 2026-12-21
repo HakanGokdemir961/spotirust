@@ -1,5 +1,17 @@
 # Sürüm notları
 
+## v0.3.3
+
+### Spotify ile giriş
+
+- **Hesap → Spotify ile giriş yap** düğmesi Spotify’ın resmi giriş sayfasını Chrome’da açar. Chrome açılamazsa varsayılan tarayıcı kullanılır.
+- Windows sürümünde uygulama kimliği hazır gelir. İzinli hesaplar Client ID girmeden bağlanabilir. Kendi Client ID değerini kullanmak için **Bağlantı ayarları** bölümünü aç.
+- Spotify’ın [Personal erişim kuralları](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers) gereği uygulama sahibi dışında en fazla beş hesap erişim listesine eklenebilir. Soloist kurulumu ayrı kalır.
+
+### Windows x64 kurulumu
+
+Önceki sürümü kapat, aşağıdaki **spotirust.exe** dosyasını indir ve çalıştır.
+
 ## v0.3.2
 
 ### Yeni Spotirust logosu

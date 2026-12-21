@@ -34,7 +34,7 @@ Soldaki **Kitaplığın** paneli açık kalır. Liste adına tıklayarak parçal
 
 | Özellik | Yerel mod | Spotify Connect |
 | --- | --- | --- |
-| Gereksinim | Spotify masaüstü medya oturumu | Kendi Spotify Web API uygulaman ve etkin cihaz |
+| Gereksinim | Spotify masaüstü medya oturumu | Spotify Web API erişimi ve etkin cihaz |
 | Arama | Sonuçlar Spotify’da açılır | Parçalar Spotirust’ta listelenir |
 | Beğeniler ve çalma listeleri | Spotify bağlantıları | Aşağı kaydırdıkça yüklenen sonuçlar |
 | Ses düzeyi | Spotify’dan ayarlanır | Destekleyen cihazlarda ses çubuğu |
@@ -56,16 +56,24 @@ Spotirust en fazla sekiz liste kimliğini şifreli Web API oturumuyla birlikte s
 
 ## Hesap bağlantısı
 
-Yerel mod ek geliştirici ayarı istemez. Uygulama içinde arama ve kitaplık için [Personal erişim koşullarını](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers) kontrol et. Uygulama sahibi için Premium gerekir.
+**Hesap → Spotify ile giriş yap** düğmesine bas. Spotirust, Spotify’ın resmi sayfasını Google Chrome’da, Chrome açılamazsa varsayılan tarayıcıda açar. Spotify hesabınla giriş yapıp izinleri onayladıktan sonra Spotirust’a dön. Tarayıcıdaki Spotify oturumun açıksa yeniden şifre girmen gerekmeyebilir.
+
+[Spotify erişim kurallarına](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers) göre Personal uygulamasının sahibi Premium kullanmalıdır. Sahibi dışında en fazla beş hesap Dashboard’daki **User Management** listesine eklenebilir. Tüm Spotify kullanıcılarına erişim için Business onayı gerekir.
+
+### Kendi uygulamanı kullanmak istersen
+
+Hazır Client ID içermeyen derlemelerde veya farklı bir uygulamaya bağlanmak için bu adımları izle.
 
 1. [Dashboard](https://developer.spotify.com/dashboard) üzerinden kendi kişisel Web API uygulamanı oluştur.
 2. **Redirect URIs** alanına tam olarak `http://127.0.0.1:43821/callback` ekleyip kaydet.
-3. Spotirust’ta **Hesap** ekranına yalnızca **Client ID** değerini yapıştır. İstersen `SPOTIFY_CLIENT_ID` ortam değişkenini de kullanabilirsin.
+3. Spotirust’ta **Hesap → Bağlantı ayarları** ekranına yalnızca **Client ID** değerini yapıştır. İstersen `SPOTIFY_CLIENT_ID` ortam değişkenini de kullanabilirsin.
 4. **Bağlan** düğmesine bas ve tarayıcıda Spotify izinlerini inceleyip onayla. Spotify’da bir cihaz etkinleştir. Listede bir parçaya tıklamak o cihazda tek parçalık oynatma başlatır.
 
 Giriş [Authorization Code + PKCE](https://developer.spotify.com/personal/documentation/web-api/concepts/authorization-code-pkce-flow) kullanır. Client Secret veya parola girme. İlk başarılı bağlantıdan sonra Spotirust, Client ID, yenileme anahtarı ve varsa profil adını bu bilgisayarda geçerli Windows kullanıcısına bağlı olarak DPAPI ile şifreler ve `%LOCALAPPDATA%\Spotirust\spotify-session.bin` dosyasına kaydeder. Erişim anahtarı ve en fazla 25 parçalık geçmiş yalnızca bellekte tutulur.
 
 Sonraki açılışlarda uygulama kayıtlı hesabı otomatik bağlar. İnternet yoksa kayıt korunur ve bağlantı 30 saniyede bir yeniden denenir. Spotify izni sona erdiğinde veya iptal edildiğinde tekrar giriş gerekir. Paylaşılan Windows oturumlarında uygulamayı açan diğer kişiler kayıtlı hesabı kullanabilir. Hesabı değiştirmek veya kaydı silmek için **Hesap → Bağlantıyı kes** seçeneğini kullan. Soloist ayrı yönetilir. Kalıcı izinleri [Spotify hesabından](https://www.spotify.com/account/apps/) kaldırabilirsin.
+
+Dağıtım için derleme sırasında `SPOTIRUST_CLIENT_ID` ortam değişkenine uygulamanın herkese açık Client ID değerini ver. Çalışırken önce `SPOTIFY_CLIENT_ID`, sonra son başarılı bağlantının uygulama kimliği, en son derlemeye eklenen kimlik kullanılır. Çıkıştan sonra `%LOCALAPPDATA%\Spotirust\spotify-session.client` içinde yalnızca herkese açık uygulama kimliği kalır.
 
 ## Kısayollar
 

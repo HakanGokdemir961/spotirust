@@ -32,6 +32,34 @@ fn path() -> Result<PathBuf> {
     )))
 }
 
+// Only the public OAuth application identifier survives account logout.
+pub fn configured_client() -> String {
+    std::env::var("SPOTIFY_CLIENT_ID")
+        .ok()
+        .filter(|id| crate::auth::valid_client(id))
+        .or_else(|| {
+            let file = path().ok()?.with_extension("client");
+            fs::read_to_string(file)
+                .ok()
+                .filter(|id| crate::auth::valid_client(id))
+        })
+        .or_else(|| {
+            option_env!("SPOTIRUST_CLIENT_ID")
+                .filter(|id| crate::auth::valid_client(id))
+                .map(str::to_owned)
+        })
+        .unwrap_or_default()
+}
+
+pub fn remember_client(id: &str) {
+    if let Ok(file) = path() {
+        let file = file.with_extension("client");
+        if crate::auth::valid_client(id) && fs::read_to_string(&file).as_deref().ok() != Some(id) {
+            let _ = fs::write(file, id);
+        }
+    }
+}
+
 fn transform(data: &mut [u8], protect: bool) -> Result<Vec<u8>> {
     if data.is_empty() || data.len() > 65536 {
         return Err(fail("Oturum verisi geçersiz."));

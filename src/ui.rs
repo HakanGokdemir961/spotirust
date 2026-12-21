@@ -23,6 +23,7 @@ enum Action {
     Send(Command),
     Open(String),
     Submit,
+    ClientSetup,
     InstallSoloist,
     SelectSoloist,
     DisableSoloist,
@@ -190,6 +191,7 @@ struct App {
     edit_view: Option<View>,
     edit_rect: Option<Rect>,
     client_id: String,
+    client_setup: bool,
 }
 impl App {
     fn new(window: HWND, edit: HWND) -> Self {
@@ -246,10 +248,8 @@ impl App {
             edit,
             edit_view: None,
             edit_rect: None,
-            client_id: std::env::var("SPOTIFY_CLIENT_ID")
-                .ok()
-                .filter(|v| auth::valid_client(v))
-                .unwrap_or_default(),
+            client_id: crate::vault::configured_client(),
+            client_setup: false,
         }
     }
     fn tell(&mut self, msg: impl Into<String>) {
@@ -737,7 +737,7 @@ impl App {
                 }
                 Ok(Reply::Disconnected) => {
                     self.retry_at = None;
-                    self.client_id.clear();
+                    self.client_id = crate::vault::configured_client();
                     self.disconnect();
                     self.tell("Hesap bağlantısı kesildi. Yerel oturum silindi.");
                 }
@@ -991,6 +991,7 @@ impl App {
             Action::Mini => self.toggle_mini(),
             Action::Open(url) => self.launch(&url),
             Action::Cancel => self.cancel.store(true, Ordering::Relaxed),
+            Action::ClientSetup => self.client_setup = !self.client_setup,
             Action::Submit => match self.view {
                 View::Soloist if matches!(self.solo.mode, Mode::Off | Mode::Failed) => {
                     if self.download.is_some() {
@@ -1009,14 +1010,22 @@ impl App {
                     self.solo_request(Request::Setup(path, key, self.installed_digest.clone()));
                 }
                 View::Account if self.show_login() => {
-                    let id = self.input();
+                    let id = if self.client_setup {
+                        self.input()
+                    } else {
+                        self.client_id.clone()
+                    };
                     if !auth::valid_client(&id) {
+                        self.client_setup = true;
                         self.tell("Spotify Dashboard'daki 32 karakterli Client ID değerini gir.");
                         return;
                     }
                     self.cancel.store(false, Ordering::Relaxed);
                     self.client_id = id.clone();
                     self.login = self.send(Command::Login(id));
+                    if self.login {
+                        self.client_setup = false;
+                    }
                 }
                 View::Search(_) => self.search(self.input()),
                 _ => {}
@@ -1103,7 +1112,7 @@ impl App {
             View::Soloist if !self.mini && matches!(self.solo.mode, Mode::Off | Mode::Failed) => {
                 Some(Rect(layout::X + 37, 285, w - layout::X - 276, 24))
             }
-            View::Account if self.show_login() && !self.mini => {
+            View::Account if self.show_login() && self.client_setup && !self.mini => {
                 Some(Rect(layout::X + 40, 231, w - layout::X - 248, 24))
             }
             View::Search(_) if !self.mini => {
@@ -1783,6 +1792,17 @@ mod tests {
             app.click((191, 37));
             assert_eq!(app.view, View::Account);
             Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
+            assert!(matches!(app.hit((370, 275)), Some((_, Action::Submit))));
+            app.click((370, 375));
+            assert!(app.client_setup);
+            app.act(Action::ClientSetup);
+            let (tx, rx) = std::sync::mpsc::sync_channel(4);
+            let worker = std::mem::replace(&mut app.web, tx);
+            app.client_id = "a".repeat(32);
+            app.click((370, 275));
+            assert!(matches!(rx.try_recv(), Ok(Command::Login(id)) if id == app.client_id));
+            app.web = worker;
+            app.login = false;
             app.click((802, 44));
             assert_eq!(app.view, View::Soloist);
             Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));

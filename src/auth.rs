@@ -81,6 +81,22 @@ fn receive(mut stream: TcpStream, state: &str) -> Option<Result<String>> {
     result
 }
 
+fn open_login(url: &str) -> Result<()> {
+    for root in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+        if let Some(dir) = std::env::var_os(root) {
+            let chrome =
+                std::path::PathBuf::from(dir).join(r"Google\Chrome\Application\chrome.exe");
+            if chrome.is_absolute()
+                && chrome.is_file()
+                && std::process::Command::new(chrome).arg(url).spawn().is_ok()
+            {
+                return Ok(());
+            }
+        }
+    }
+    open(url)
+}
+
 pub fn authorize(id: &str, cancel: &AtomicBool) -> Result<String> {
     if !valid_client(id) {
         return Err(fail("32 karakterli Spotify Client ID gir."));
@@ -93,7 +109,7 @@ pub fn authorize(id: &str, cancel: &AtomicBool) -> Result<String> {
     let verifier = base64url(Crypto::GenerateRandom(64)?)?;
     let state = base64url(Crypto::GenerateRandom(32)?)?;
     let redirect = encode(REDIRECT)?;
-    open(&format!("https://accounts.spotify.com/authorize?client_id={id}&response_type=code&redirect_uri={redirect}&scope={}&state={state}&code_challenge_method=S256&code_challenge={}",encode(SCOPE)?,challenge(&verifier)?))?;
+    open_login(&format!("https://accounts.spotify.com/authorize?client_id={id}&response_type=code&redirect_uri={redirect}&scope={}&state={state}&code_challenge_method=S256&code_challenge={}",encode(SCOPE)?,challenge(&verifier)?))?;
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(150) && !cancel.load(Ordering::Relaxed) {
         match listener.accept() {

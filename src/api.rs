@@ -519,6 +519,7 @@ impl Web {
                         return Ok(Reply::NoAccount);
                     };
                     self.session = session;
+                    crate::vault::remember_client(&self.session.id);
                     self.saved = true;
                 }
                 if self.ensure_access().is_err() {
@@ -537,6 +538,7 @@ impl Web {
                 };
                 self.saved = false;
                 self.exchange(&form)?;
+                crate::vault::remember_client(id);
                 return Ok(self.connected());
             }
             Command::Logout => {
