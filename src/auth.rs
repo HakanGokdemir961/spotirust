@@ -16,7 +16,7 @@ use windows::{
 };
 
 pub const REDIRECT: &str = "http://127.0.0.1:43821/callback";
-const SCOPE:&str="user-library-read playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state";
+const SCOPE:&str="user-library-read playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state user-read-recently-played";
 
 pub fn encode(s: &str) -> Result<String> {
     Ok(Uri::EscapeComponent(&HSTRING::from(s))?.to_string())

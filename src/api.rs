@@ -25,6 +25,7 @@ struct Session {
     id: String,
     refresh: String,
     name: String,
+    recent: Vec<String>,
 }
 impl Session {
     fn decode(bytes: &[u8]) -> Option<Self> {
@@ -32,7 +33,17 @@ impl Session {
         let id = lines.next()?;
         let refresh = lines.next()?;
         let name = lines.next()?;
+        let recent = match lines.next() {
+            None => Vec::new(),
+            Some(row) => row
+                .strip_prefix("recent:")?
+                .split(',')
+                .map(str::to_owned)
+                .collect(),
+        };
         if !auth::valid_client(id)
+            || recent.len() > 8
+            || recent.iter().any(|id| !valid_id(id))
             || refresh.is_empty()
             || refresh.chars().any(|c| c.is_whitespace() || c.is_control())
             || lines.next().is_some()
@@ -43,15 +54,22 @@ impl Session {
             id: id.into(),
             refresh: refresh.into(),
             name: name.into(),
+            recent,
         })
     }
     fn encode(&self) -> Vec<u8> {
-        format!("{}\n{}\n{}", self.id, self.refresh, self.name).into_bytes()
+        let mut data = format!("{}\n{}\n{}", self.id, self.refresh, self.name);
+        if !self.recent.is_empty() {
+            data.push_str("\nrecent:");
+            data.push_str(&self.recent.join(","));
+        }
+        data.into_bytes()
     }
 }
 
 #[derive(Default)]
 pub struct Web {
+    can_read_recent: bool,
     client: Option<HttpClient>,
     session: Session,
     access: String,
@@ -72,7 +90,7 @@ fn string(obj: &Json, key: &str) -> String {
 fn number(obj: &Json, key: &str) -> u32 {
     obj.GetNamedNumber(&key.into()).unwrap_or_default() as u32
 }
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 fn cover_url(url: &str) -> bool {
@@ -85,7 +103,7 @@ fn cover_url(url: &str) -> bool {
             .iter()
             .any(|suffix| host.ends_with(suffix))
 }
-fn playlist_art(row: &Json) -> String {
+fn image_url(row: &Json, target: u32) -> String {
     let Ok(images) = row.GetNamedArray(&"images".into()) else {
         return String::new();
     };
@@ -93,7 +111,7 @@ fn playlist_art(row: &Json) -> String {
         .filter_map(|i| images.GetObjectAt(i).ok())
         .map(|img| (number(&img, "width"), string(&img, "url")))
         .filter(|(_, url)| cover_url(url))
-        .min_by_key(|(width, _)| (*width < 220, width.abs_diff(220)))
+        .min_by_key(|(width, _)| (*width < target, width.abs_diff(target)))
         .map(|(_, url)| url)
         .unwrap_or_default()
 }
@@ -123,6 +141,48 @@ fn track(obj: &Json) -> Option<Item> {
         art,
     })
 }
+fn playlist(row: &Json) -> Option<Item> {
+    let id = string(row, "id");
+    if !valid_id(&id) {
+        return None;
+    }
+    Some(Item {
+        title: string(row, "name"),
+        artist: row
+            .GetNamedObject(&"owner".into())
+            .map(|o| string(&o, "display_name"))
+            .unwrap_or_default(),
+        art: image_url(row, 220),
+        uri: id,
+        ..Default::default()
+    })
+}
+fn recent_ids(data: &Json) -> Vec<String> {
+    let mut ids = Vec::new();
+    if let Ok(items) = data.GetNamedArray(&"items".into()) {
+        for i in 0..items.Size().unwrap_or_default() {
+            let Ok(context) = items
+                .GetObjectAt(i)
+                .and_then(|item| item.GetNamedObject(&"context".into()))
+            else {
+                continue;
+            };
+            let uri = string(&context, "uri");
+            if let Some(id) = uri
+                .strip_prefix("spotify:playlist:")
+                .filter(|id| valid_id(id))
+            {
+                if !ids.iter().any(|other| other == id) {
+                    ids.push(id.to_owned());
+                }
+                if ids.len() == 8 {
+                    break;
+                }
+            }
+        }
+    }
+    ids
+}
 fn page(obj: &Json, view: &View) -> Result<Page> {
     let data = if matches!(view, View::Search(_)) {
         obj.GetNamedObject(&"tracks".into())?
@@ -136,26 +196,18 @@ fn page(obj: &Json, view: &View) -> Result<Page> {
             continue;
         };
         if matches!(view, View::Lists) {
-            let id = string(&row, "id");
-            if valid_id(&id) {
-                let owner = row
-                    .GetNamedObject(&"owner".into())
-                    .map(|o| string(&o, "display_name"))
-                    .unwrap_or_default();
-                items.push(Item {
-                    title: string(&row, "name"),
-                    artist: owner,
-                    art: playlist_art(&row),
-                    uri: id,
-                    ..Default::default()
-                });
-            }
+            items.extend(playlist(&row));
         } else {
             let inner = row
                 .GetNamedObject(&"item".into())
                 .or_else(|_| row.GetNamedObject(&"track".into()))
                 .unwrap_or(row);
-            if let Some(song) = track(&inner) {
+            if let Some(mut song) = track(&inner) {
+                if matches!(view, View::Playlist(_)) {
+                    if let Ok(album) = inner.GetNamedObject(&"album".into()) {
+                        song.art = image_url(&album, 42);
+                    }
+                }
                 items.push(song)
             }
         }
@@ -312,6 +364,12 @@ impl Web {
             return Err(fail("Giriş başarısız."));
         }
         self.access = access;
+        if let Ok(scope) = json.GetNamedString(&"scope".into()) {
+            self.can_read_recent = scope
+                .to_string()
+                .split_whitespace()
+                .any(|s| s == "user-read-recently-played");
+        }
         let refresh = string(&json, "refresh_token");
         if !refresh.is_empty() {
             self.session.refresh = refresh;
@@ -341,7 +399,11 @@ impl Web {
                 }
             }
         }
-        Reply::Connected(self.session.name.clone())
+        Reply::Connected(
+            self.session.name.clone(),
+            self.session.recent.clone(),
+            self.can_read_recent,
+        )
     }
 
     fn ensure_access(&mut self) -> Result<()> {
@@ -420,6 +482,7 @@ impl Web {
         let cover = self.image(&item.art).ok();
         let playing = obj.GetNamedBoolean(&"is_playing".into())?;
         Ok(Some(Player {
+            context_name: String::new(),
             context: obj
                 .GetNamedObject(&"context".into())
                 .map(|o| string(&o, "uri"))
@@ -485,6 +548,52 @@ impl Web {
                 let player = self.poll()?;
                 self.playing = player.as_ref().is_some_and(|p| p.playing);
                 return Ok(Reply::Player(player));
+            }
+            Command::Remember(id) if valid_id(id) => {
+                if self.session.recent.first() != Some(id) {
+                    self.session.recent.retain(|v| v != id);
+                    self.session.recent.insert(0, id.clone());
+                    self.session.recent.truncate(8);
+                    self.persist();
+                }
+                return Ok(Reply::Stored);
+            }
+            Command::Recent if self.can_read_recent => {
+                let mut ids = self
+                    .api("GET", "/me/player/recently-played?limit=50", None)
+                    .ok()
+                    .flatten()
+                    .map(|data| recent_ids(&data))
+                    .unwrap_or_default();
+                for id in &self.session.recent {
+                    if ids.len() == 8 {
+                        break;
+                    }
+                    if !ids.contains(id) {
+                        ids.push(id.clone());
+                    }
+                }
+                if ids != self.session.recent {
+                    self.session.recent.clone_from(&ids);
+                    self.persist();
+                }
+                return Ok(Reply::Recent(ids));
+            }
+            Command::PlaylistInfo(id) if valid_id(id) => {
+                let item = self
+                    .api(
+                        "GET",
+                        &format!("/playlists/{id}?fields=id,name,owner,images"),
+                        None,
+                    )
+                    .ok()
+                    .flatten()
+                    .and_then(|row| playlist(&row))
+                    .filter(|item| item.uri == *id);
+                return Ok(Reply::PlaylistInfo(item));
+            }
+            Command::Recent | Command::Remember(_) | Command::PlaylistInfo(_) => {
+                return Err(fail("Liste geçmişi kullanılamıyor."))
             }
             Command::Browse(view, offset) => {
                 let data = self
@@ -566,6 +675,14 @@ mod tests {
         assert_eq!(p.items[0].uri, "spotify:track:123xyz");
     }
     #[test]
+    fn recent_contexts_and_track_thumbnails() {
+        let data=Json::Parse(&r#"{"items":[{"context":{"uri":"spotify:playlist:two"}},{"context":null},{"context":{"uri":"spotify:album:abc"}},{"context":{"uri":"spotify:playlist:two"}},{"context":{"uri":"spotify:playlist:one"}}]}"#.into()).unwrap();
+        assert_eq!(recent_ids(&data), ["two", "one"]);
+        let songs=Json::Parse(&r#"{"items":[{"item":{"id":"abc","type":"track","artists":[],"album":{"images":[{"width":640,"url":"https://i.scdn.co/image/large"},{"width":64,"url":"https://i.scdn.co/image/small"}]}}}]}"#.into()).unwrap();
+        let tracks = page(&songs, &View::Playlist(Item::default())).unwrap();
+        assert_eq!(tracks.items[0].art, "https://i.scdn.co/image/small");
+    }
+    #[test]
     fn play_playlist_context() {
         assert_eq!(
             play_body("spotify:track:abc", Some("xyz")).unwrap(),
@@ -635,6 +752,7 @@ mod session_tests {
             id: "b".repeat(32),
             refresh: "fixture-refresh".into(),
             name: "Çağrı 🎵".into(),
+            recent: Vec::new(),
         }
     }
     fn run(web: &mut Web, cmd: Command) -> Reply {
@@ -658,6 +776,49 @@ mod session_tests {
     }
 
     #[test]
+    fn history_import_keeps_old_entries_and_fetches_art() {
+        let _cleanup = Cleanup;
+        let mut web = Web {
+            session: fixture(),
+            can_read_recent: true,
+            expires: Some(Instant::now() + Duration::from_secs(120)),
+            ..Default::default()
+        };
+        web.session.recent = vec!["old".into()];
+        web.responses.push_back((
+            200,
+            r#"{"items":[{"context":{"uri":"spotify:playlist:new"}}]}"#.into(),
+        ));
+        web.responses.push_back((
+            200,
+            r#"{"id":"new","name":"Yeni","images":[{"url":"https://i.scdn.co/image/new"}]}"#.into(),
+        ));
+        assert!(matches!(run(&mut web,Command::Recent),Reply::Recent(ids) if ids==["new","old"]));
+        assert!(
+            matches!(run(&mut web,Command::PlaylistInfo("new".into())),Reply::PlaylistInfo(Some(list)) if list.title=="Yeni" && list.art.ends_with("/new"))
+        );
+        assert_eq!(
+            vault::read(Session::decode).unwrap().unwrap().recent,
+            ["new", "old"]
+        );
+    }
+    #[test]
+    fn playlist_history_survives_restart_and_clears_on_logout() {
+        let _cleanup = Cleanup;
+        let mut web = Web {
+            session: fixture(),
+            ..Default::default()
+        };
+        for i in 0..10 {
+            run(&mut web, Command::Remember(i.to_string()));
+        }
+        run(&mut web, Command::Remember("5".into()));
+        let stored = vault::read(Session::decode).unwrap().unwrap();
+        assert_eq!(stored.recent, ["5", "9", "8", "7", "6", "4", "3", "2"]);
+        run(&mut web, Command::Logout);
+        assert!(vault::read(Session::decode).unwrap().is_none());
+    }
+    #[test]
     fn remember_restart_rotate_and_logout() {
         let _cleanup = Cleanup;
         let mut first = Web::default();
@@ -675,7 +836,7 @@ mod session_tests {
             .responses
             .push_back((200, r#"{"display_name":"Çağrı 🎵"}"#.into()));
         first.exchange("test").unwrap();
-        assert!(matches!(first.connected(),Reply::Connected(n) if n==fixture().name));
+        assert!(matches!(first.connected(),Reply::Connected(n,..) if n==fixture().name));
         assert!(first.saved);
         drop(first);
         let stored = vault::read(Session::decode).unwrap().unwrap();
@@ -684,7 +845,9 @@ mod session_tests {
         next.responses
             .push_back((200, r#"{"access_token":"new","expires_in":3600}"#.into()));
         next.responses.push_back((503, String::new()));
-        assert!(matches!(run(&mut next,Command::Restore),Reply::Connected(n) if n==fixture().name));
+        assert!(
+            matches!(run(&mut next,Command::Restore),Reply::Connected(n,..) if n==fixture().name)
+        );
         assert_eq!(next.session.refresh, fixture().refresh);
         next.expires = None;
         next.responses.push_back((

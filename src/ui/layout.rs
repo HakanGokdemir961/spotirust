@@ -185,7 +185,7 @@ impl App {
         );
         c.icon(Rect(218, 104, 32, 36), "\u{e8fd}", 16, color);
 
-        if !self.connected {
+        if !self.connected && self.shelf.lists.is_empty() {
             c.text(
                 Rect(24, 154, SIDE - 48, 24),
                 "Listelerini görmek için",
@@ -255,7 +255,14 @@ impl App {
             let playing = self.player.as_ref().is_some_and(|p| {
                 p.playing && p.context.strip_prefix("spotify:playlist:") == Some(&list.uri)
             });
-            let hot = self.target(row, Action::Go(View::Playlist(list.clone())));
+            let hot = self.target(
+                row,
+                if self.connected {
+                    Action::Go(View::Playlist(list.clone()))
+                } else {
+                    Action::Send(Command::Play(format!("spotify:playlist:{}", list.uri)))
+                },
+            );
             if selected || hot {
                 c.round(row, 7, if hot { HOVER } else { PANEL });
             }
@@ -305,8 +312,134 @@ impl App {
         }
     }
 
+    fn recent_cards(&mut self, c: &mut Canvas, width: i32, h: i32, lists: &[Item]) {
+        let rows = lists.len().div_ceil(2) as i32;
+        let hero = (h - 254 - rows * 56).clamp(96, 218);
+        c.round(Rect(X, 87, width, hero), 14, PANEL);
+        let side = hero - 28;
+        c.sleeve(
+            X + 14,
+            101,
+            side,
+            self.player.as_ref().and_then(|p| p.cover.as_ref()),
+        );
+        let tx = X + side + 32;
+        let tw = width - side - 48;
+        let cy = 87 + hero / 2;
+        let player = self.player.clone();
+        let p = player.as_ref();
+        c.text(
+            Rect(tx, cy - 43, tw, 20),
+            match p {
+                Some(v) if v.playing => "Ç A L I Y O R",
+                Some(_) => "D U R A K L A T I L D I",
+                None => "S P O T I R U S T",
+            },
+            12,
+            700,
+            GREEN,
+        );
+        c.text(
+            Rect(tx, cy - 21, tw, 38),
+            p.map_or("Müziğini başlat", |v| &v.item.title),
+            27,
+            700,
+            INK,
+        );
+        c.text(
+            Rect(tx, cy + 18, tw, 25),
+            p.map_or("Aşağıdan bir liste seç.", |v| &v.item.artist),
+            16,
+            500,
+            DIM,
+        );
+        let top = 87 + hero + 12;
+        c.text(
+            Rect(X, top, width - 135, 32),
+            "Son dinlediğin listeler",
+            20,
+            700,
+            INK,
+        );
+        if self.history.len() > 1 {
+            self.button(
+                c,
+                Rect(X + width - 116, top, 116, 32),
+                "Son şarkılar",
+                false,
+                Action::ToggleHistory,
+            );
+        }
+        let y = top + 42;
+        let stride = ((h - 104 - y) / rows).clamp(40, 72);
+        let slot = (width - 12) / 2;
+        for (i, list) in lists.iter().enumerate() {
+            let left = X + (i as i32 % 2) * (slot + 12);
+            let top = y + (i as i32 / 2) * stride;
+            let card = Rect(left, top, slot, stride - 7);
+            let play = Action::Send(Command::Play(format!("spotify:playlist:{}", list.uri)));
+            let hot = self.target(
+                card,
+                if self.connected {
+                    Action::Go(View::Playlist(list.clone()))
+                } else {
+                    play
+                },
+            );
+            let active = p.is_some_and(|v| {
+                v.playing && v.context.strip_prefix("spotify:playlist:") == Some(&list.uri)
+            });
+            c.round(
+                card,
+                8,
+                if hot {
+                    HOVER
+                } else if active {
+                    ACTIVE
+                } else {
+                    PANEL
+                },
+            );
+            let size = card.3 - 8;
+            self.playlist_cover(c, list, left + 4, top + 4, size);
+            let detail = !list.artist.is_empty() && card.3 >= 46;
+            let mid = top + card.3 / 2;
+            c.text(
+                Rect(
+                    left + size + 15,
+                    mid - if detail { 21 } else { 12 },
+                    slot - size - 66,
+                    23,
+                ),
+                &list.title,
+                15,
+                650,
+                if active { GREEN } else { INK },
+            );
+            if detail {
+                c.text(
+                    Rect(left + size + 15, mid + 1, slot - size - 66, 19),
+                    &list.artist,
+                    13,
+                    400,
+                    DIM,
+                );
+            }
+            self.playlist_play(c, list, left + slot - 25, mid, 15);
+        }
+    }
     fn home(&mut self, c: &mut Canvas, w: i32, h: i32) {
         let width = w - X - 32;
+        let lists: Vec<_> = self
+            .shelf
+            .recent
+            .iter()
+            .filter_map(|id| self.shelf.lists.iter().find(|v| v.uri == *id).cloned())
+            .collect();
+        if !lists.is_empty() && (!self.show_tracks || self.history.len() < 2) {
+            self.recent_cards(c, width, h, &lists);
+            return;
+        }
         let y = 87;
         let hero = if h < 650 { 224 } else { 266 };
         c.round(Rect(X, y, width, hero), 18, PANEL);
@@ -402,6 +535,15 @@ impl App {
 
         let top = y + hero + 23;
         if self.history.len() > 1 {
+            if !lists.is_empty() {
+                self.button(
+                    c,
+                    Rect(X + width - 116, top, 116, 32),
+                    "Son listeler",
+                    false,
+                    Action::ToggleHistory,
+                );
+            }
             c.text(
                 Rect(X, top, width, 30),
                 "Bu oturumda dinlediklerin",
@@ -1056,6 +1198,17 @@ impl App {
             .take(self.capacity)
             .cloned()
             .collect::<Vec<_>>();
+        let tracks = matches!(self.view, View::Playlist(_));
+        if tracks {
+            if self.track_covers.queued.len() > 64
+                && rows
+                    .iter()
+                    .any(|v| !self.track_covers.queued.contains(&v.art) && !v.art.is_empty())
+            {
+                self.track_covers = Default::default();
+            }
+            self.track_covers.load(&rows, false);
+        }
         for (i, item) in rows.into_iter().enumerate() {
             let yy = y + i as i32 * 56;
             let r = Rect(X, yy, width, 54);
@@ -1063,7 +1216,13 @@ impl App {
             if hot {
                 c.round(r, 9, HOVER)
             }
-            let current = self.player.as_ref().is_some_and(|p| p.item == item);
+            let current = self.player.as_ref().is_some_and(|p| {
+                if item.uri.is_empty() {
+                    p.item == item
+                } else {
+                    p.item.uri == item.uri
+                }
+            });
             if self.view == View::Lists {
                 self.playlist_cover(c, &item, X + 4, yy + 5, 44);
                 self.playlist_play(c, &item, X + 41, yy + 40, 11);
@@ -1100,15 +1259,25 @@ impl App {
                     DIM,
                 );
             }
+            let extra = if tracks {
+                let r = Rect(X + 46, yy + 6, 42, 42);
+                if !c.artwork(r.0, r.1, r.2, self.track_covers.images.get(&item.art)) {
+                    c.round(r, 5, PANEL);
+                    c.icon(r, "\u{e8d6}", 18, DIM);
+                }
+                49
+            } else {
+                0
+            };
             c.text(
-                Rect(X + 50, yy + 3, width / 2 - 18, 24),
+                Rect(X + 50 + extra, yy + 3, width / 2 - 18 - extra, 24),
                 &item.title,
                 16,
                 600,
                 if current { GREEN } else { INK },
             );
             c.text(
-                Rect(X + 50, yy + 27, width / 2 - 18, 22),
+                Rect(X + 50 + extra, yy + 27, width / 2 - 18 - extra, 22),
                 &item.artist,
                 14,
                 400,

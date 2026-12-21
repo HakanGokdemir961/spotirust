@@ -1,5 +1,19 @@
 # Sürüm notları
 
+## v0.3.1
+
+### Son dinlediğin listeler
+
+- Ana sayfada son dinlediğin 8 farklı çalma listesini kapaklarıyla görebilir ve **▶** düğmesiyle başlatabilirsin. Aynı listeyi tekrar dinlediğinde kartı en başa taşınır.
+- Çalan liste sol kitaplık panelinin en üstünde görünür. Listeyi yalnızca açmak dinleme sırasını değiştirmez.
+- Şarkı adlarının yanına albüm kapakları eklendi. Görünür satırların kapakları arka planda yüklenir.
+
+### Güncelleme ve geçmiş izni
+
+Önceki sürümü kapatıp aşağıdaki **spotirust.exe** dosyasını indir ve çalıştır. Yeni dinlemelerin mevcut bağlantınla takip edilir. Spotify’daki önceki dinlemelerini de almak istersen hesabını yeniden bağlarken dinleme geçmişi iznini ver. Spotirust, Spotify’ın son 50 parça için bildirdiği liste bilgilerini kullanır.
+
+En fazla 8 liste kimliği şifreli oturum kaydında tutulur. Hesap bağlantısını kestiğinde bu kayıt silinir.
+
 ## v0.3.0
 
 ### Kitaplığın

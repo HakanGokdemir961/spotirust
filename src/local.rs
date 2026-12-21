@@ -101,6 +101,7 @@ impl Local {
                     }
                     return Ok(Reply::Player(Some(Player {
                         context: String::new(),
+                        context_name: String::new(),
                         shuffle: info
                             .IsShuffleActive()
                             .and_then(|v| v.Value())

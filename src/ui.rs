@@ -35,6 +35,7 @@ enum Action {
     Compact,
     Fold,
     RefreshShelf,
+    ToggleHistory,
     ShufflePlaylist(String),
     Item(Item),
 }
@@ -90,6 +91,10 @@ impl PlaylistCovers {
 }
 #[derive(Default)]
 struct Shelf {
+    recent: Vec<String>,
+    requested: std::collections::HashSet<String>,
+    info_pending: bool,
+    live: Option<String>,
     lists: Vec<Item>,
     offset: u32,
     loading: bool,
@@ -100,6 +105,39 @@ struct Shelf {
     capacity: usize,
     folded: bool,
     compact: bool,
+}
+impl Shelf {
+    fn prioritize(&mut self) {
+        self.lists.sort_by_key(|item| {
+            self.recent
+                .iter()
+                .position(|id| *id == item.uri)
+                .unwrap_or(8)
+        });
+    }
+    fn merge_history(&mut self, ids: Vec<String>) {
+        for id in ids {
+            if self.recent.len() >= 8 {
+                break;
+            }
+            if !self.recent.contains(&id) {
+                self.recent.push(id);
+            }
+        }
+        self.prioritize();
+    }
+    fn add_lists(&mut self, items: &[Item]) {
+        for item in items {
+            if let Some(existing) = self.lists.iter_mut().find(|v| v.uri == item.uri) {
+                existing.clone_from(item);
+            } else {
+                self.lists.push(item.clone());
+            }
+        }
+        if !self.recent.is_empty() {
+            self.prioritize();
+        }
+    }
 }
 struct App {
     solo: Port,
@@ -124,6 +162,9 @@ struct App {
     media_keys: keyboard::MediaKeys,
     volume: volume::Slider,
     history: Vec<Item>,
+    show_tracks: bool,
+    track_origin: Option<(String, Item)>,
+    track_covers: PlaylistCovers,
     view: View,
     items: Vec<Item>,
     covers: PlaylistCovers,
@@ -178,6 +219,9 @@ impl App {
             media_keys: Default::default(),
             volume: Default::default(),
             history: vec![],
+            show_tracks: false,
+            track_origin: None,
+            track_covers: Default::default(),
             view: View::Home,
             items: vec![],
             covers: PlaylistCovers::default(),
@@ -225,7 +269,13 @@ impl App {
         if self.solo.enabled()
             && !matches!(
                 cmd,
-                Command::Restore | Command::Login(_) | Command::Logout | Command::Browse(..)
+                Command::Restore
+                    | Command::Login(_)
+                    | Command::Logout
+                    | Command::Browse(..)
+                    | Command::Remember(_)
+                    | Command::Recent
+                    | Command::PlaylistInfo(_)
             )
         {
             if !self.solo.mode.paired() {
@@ -250,6 +300,84 @@ impl App {
             false
         } else {
             true
+        }
+    }
+    fn observe_playlist(&mut self, p: &Player) {
+        if !p.playing {
+            return;
+        }
+        let source = self
+            .track_origin
+            .as_ref()
+            .filter(|(uri, _)| *uri == p.item.uri)
+            .map(|(_, list)| list);
+        let Some(id) = p
+            .context
+            .strip_prefix("spotify:playlist:")
+            .filter(|v| api::valid_id(v))
+            .or_else(|| {
+                source
+                    .filter(|_| p.context.is_empty() || p.context == p.item.uri)
+                    .map(|list| list.uri.as_str())
+            })
+        else {
+            return;
+        };
+        if self.shelf.live.as_deref() == Some(id)
+            && self.shelf.recent.first().is_some_and(|v| v == id)
+        {
+            return;
+        }
+        let id = id.to_owned();
+        self.shelf.live = Some(id.clone());
+        self.shelf.recent.retain(|v| *v != id);
+        self.shelf.recent.insert(0, id.clone());
+        self.shelf.recent.truncate(8);
+        if !self.shelf.lists.iter().any(|v| v.uri == id) {
+            self.shelf.lists.push(Item {
+                uri: id.clone(),
+                title: if p.context_name.is_empty() {
+                    format!("Liste · {}", &id[..id.len().min(6)])
+                } else {
+                    p.context_name.clone()
+                },
+                ..Default::default()
+            });
+        }
+        self.shelf.prioritize();
+        self.shelf.scroll = 0;
+        self.shelf.pending = 0;
+        self.show_tracks = false;
+        if self.view == View::Lists {
+            self.items.clone_from(&self.shelf.lists);
+            self.scroll = 0;
+        }
+        if self.connected {
+            self.send(Command::Remember(id));
+        }
+    }
+    fn fetch_recent_info(&mut self) {
+        if !self.connected || self.shelf.loading || self.shelf.info_pending {
+            return;
+        }
+        let next = self
+            .shelf
+            .recent
+            .iter()
+            .find(|id| {
+                !self.shelf.requested.contains(*id)
+                    && !self
+                        .shelf
+                        .lists
+                        .iter()
+                        .any(|v| v.uri == **id && (!v.art.is_empty() || !v.artist.is_empty()))
+            })
+            .cloned();
+        if let Some(id) = next {
+            if self.send(Command::PlaylistInfo(id.clone())) {
+                self.shelf.requested.insert(id);
+                self.shelf.info_pending = true;
+            }
         }
     }
     fn fetch_shelf(&mut self, offset: u32) {
@@ -281,6 +409,12 @@ impl App {
         }
     }
     fn navigate(&mut self, view: View, offset: u32) {
+        if self.view != view {
+            self.track_covers = Default::default();
+        }
+        if view == View::Home {
+            self.show_tracks = false;
+        }
         self.columns = 1;
         self.items.clear();
         self.more = false;
@@ -408,6 +542,7 @@ impl App {
                         }
                     }
                     if let Some(player) = &p {
+                        self.observe_playlist(player);
                         if self.history.first() != Some(&player.item) {
                             self.history.retain(|i| i != &player.item);
                             self.history.insert(0, player.item.clone());
@@ -441,6 +576,7 @@ impl App {
         }
     }
     fn disconnect(&mut self) {
+        self.track_origin = None;
         self.shelf = Shelf::default();
         self.pending_shuffle = None;
         self.covers = PlaylistCovers::default();
@@ -462,6 +598,12 @@ impl App {
         let now = Instant::now();
         let mut dirty = self.solo_events();
         dirty |= self.volume.expire();
+        if let Some(rx) = &self.track_covers.pending {
+            for (url, data) in rx.try_iter() {
+                self.track_covers.images.insert(url, data);
+                dirty = true;
+            }
+        }
         if let Some(rx) = &self.covers.pending {
             for (url, data) in rx.try_iter() {
                 self.covers.images.insert(url, data);
@@ -488,6 +630,9 @@ impl App {
                             | Command::Login(_)
                             | Command::Logout
                             | Command::Browse(..)
+                            | Command::Remember(_)
+                            | Command::Recent
+                            | Command::PlaylistInfo(_)
                     )
                 {
                     continue;
@@ -516,10 +661,12 @@ impl App {
                         dirty = true;
                         if let Ok(Reply::Page(page)) = &outcome {
                             if n == 0 {
-                                self.shelf.lists.clear();
+                                self.shelf
+                                    .lists
+                                    .retain(|v| self.shelf.recent.contains(&v.uri));
                             }
                             self.covers.load(&page.items, n == 0);
-                            self.shelf.lists.extend_from_slice(&page.items);
+                            self.shelf.add_lists(&page.items);
                             self.shelf.more = page.more;
                             self.shelf.scroll += std::mem::take(&mut self.shelf.pending);
                             if self.view != View::Lists {
@@ -545,6 +692,7 @@ impl App {
             match outcome {
                 Ok(Reply::Player(value)) => {
                     if let Some(p) = &value {
+                        self.observe_playlist(p);
                         if self.history.first() != Some(&p.item) {
                             self.history.retain(|i| i != &p.item);
                             self.history.insert(0, p.item.clone());
@@ -556,7 +704,11 @@ impl App {
                     self.updated = now;
                 }
                 Ok(Reply::Page(p)) => {
-                    self.items.extend(p.items);
+                    if self.view == View::Lists {
+                        self.items.clone_from(&self.shelf.lists);
+                    } else {
+                        self.items.extend(p.items);
+                    }
                     self.more = p.more;
                     self.scroll += std::mem::take(&mut self.scroll_pending);
                     self.scroll = self.scroll.min(
@@ -589,13 +741,42 @@ impl App {
                     self.disconnect();
                     self.tell("Hesap bağlantısı kesildi. Yerel oturum silindi.");
                 }
-                Ok(Reply::Connected(name)) => {
+                Ok(Reply::Stored) => {}
+                Ok(Reply::Recent(ids)) => {
+                    self.shelf.recent = self.shelf.live.iter().cloned().collect();
+                    self.shelf.merge_history(ids);
+                    if self.view == View::Lists {
+                        self.items.clone_from(&self.shelf.lists);
+                    }
+                }
+                Ok(Reply::PlaylistInfo(item)) => {
+                    self.shelf.info_pending = false;
+                    if let Some(item) = item.filter(|v| self.shelf.recent.contains(&v.uri)) {
+                        self.covers.load(std::slice::from_ref(&item), false);
+                        self.shelf.add_lists(&[item]);
+                        if self.view == View::Lists {
+                            self.items.clone_from(&self.shelf.lists);
+                        }
+                    }
+                }
+                Ok(Reply::Connected(name, ids, can_read)) => {
                     self.connected = true;
+                    if matches!(cmd, Command::Login(_)) {
+                        self.shelf = Shelf::default();
+                        self.covers = PlaylistCovers::default();
+                    }
+                    self.shelf.merge_history(ids);
                     self.fetch_shelf(0);
+                    if can_read {
+                        self.send(Command::Recent);
+                    }
                     self.profile = name;
                     if !self.solo.enabled() {
                         self.player = None;
                         self.history.clear();
+                    } else if let Some(player) = self.player.clone() {
+                        self.shelf.live = None;
+                        self.observe_playlist(&player);
                     }
                     self.poll_pending = false;
                     if matches!(cmd, Command::Login(_)) {
@@ -660,6 +841,7 @@ impl App {
             self.finish_playlist_shuffle(now);
             dirty |= self.pending_shuffle.is_none();
         }
+        self.fetch_recent_info();
         if !self.restoring && self.retry_at.is_some_and(|t| now >= t) {
             self.restoring = self.send(Command::Restore);
             dirty = true;
@@ -743,6 +925,10 @@ impl App {
         self.notice = None;
         match action {
             Action::Go(v) => self.navigate(v, 0),
+            Action::ToggleHistory => {
+                self.show_tracks = !self.show_tracks;
+                self.scroll = 0;
+            }
             Action::Fold => self.shelf.folded = !self.shelf.folded,
             Action::Compact => self.shelf.compact = !self.shelf.compact,
             Action::RefreshShelf => self.fetch_shelf(if self.shelf.lists.is_empty() {
@@ -839,13 +1025,19 @@ impl App {
                 if self.view == View::Lists {
                     self.navigate(View::Playlist(item), 0)
                 } else if (self.connected || self.solo.enabled()) && !item.uri.is_empty() {
+                    let origin = match &self.view {
+                        View::Playlist(list) => Some((item.uri.clone(), list.clone())),
+                        _ => None,
+                    };
                     let command = match &self.view {
                         View::Playlist(list) if !self.solo.enabled() => {
                             Command::PlayInList(list.uri.clone(), item.uri)
                         }
                         _ => Command::Play(item.uri),
                     };
-                    self.send(command);
+                    if self.send(command) {
+                        self.track_origin = origin;
+                    }
                 } else {
                     self.search(format!("{} {}", item.title, item.artist))
                 }
@@ -1315,7 +1507,7 @@ mod tests {
         tx.send((
             true,
             Command::Restore,
-            Ok(Reply::Connected("Ada".into())),
+            Ok(Reply::Connected("Ada".into(), vec![], false)),
             true,
         ))
         .unwrap();
@@ -1354,6 +1546,35 @@ mod tests {
         assert!(matches!(rx.try_recv(), Ok(Command::Shuffle(false))));
     }
     #[test]
+    fn last_eight_playlists_are_unique_and_follow_playback() {
+        let mut app = App::new(null_mut(), null_mut());
+        let mut p = Player {
+            context: "spotify:playlist:unused".into(),
+            ..Default::default()
+        };
+        app.observe_playlist(&p);
+        assert!(app.shelf.recent.is_empty());
+        p.playing = true;
+        for i in 0..10 {
+            p.context = format!("spotify:playlist:{i}");
+            app.observe_playlist(&p);
+        }
+        p.context = "spotify:playlist:4".into();
+        app.observe_playlist(&p);
+        app.shelf.scroll = 2;
+        app.observe_playlist(&p);
+        assert_eq!(app.shelf.scroll, 2);
+        assert_eq!(app.shelf.recent, ["4", "9", "8", "7", "6", "5", "3", "2"]);
+        assert_eq!(app.shelf.lists[0].uri, "4");
+        app.shelf.add_lists(&[Item {
+            uri: "4".into(),
+            title: "Güncel".into(),
+            ..Default::default()
+        }]);
+        assert_eq!(app.shelf.lists[0].title, "Güncel");
+        assert_eq!(app.shelf.lists.len(), 10);
+    }
+    #[test]
     fn shelf_paging_is_independent_of_open_playlist() {
         let mut app = App::new(null_mut(), null_mut());
         let (tx, commands) = mpsc::sync_channel(8);
@@ -1365,7 +1586,7 @@ mod tests {
             .send((
                 true,
                 Command::Restore,
-                Ok(Reply::Connected("Ada".into())),
+                Ok(Reply::Connected("Ada".into(), vec![], false)),
                 true,
             ))
             .unwrap();
@@ -1686,6 +1907,44 @@ mod tests {
             assert!(
                 matches!(app.hit((818,126)),Some((_,Action::ShufflePlaylist(uri))) if uri=="spotify:playlist:4")
             );
+            app.loading = false;
+            app.items = vec![Item {
+                title: "Kıyı".into(),
+                art: "album".into(),
+                uri: "spotify:track:abc".into(),
+                ..Default::default()
+            }];
+            app.track_covers
+                .images
+                .insert("album".into(), Arc::from(cover));
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            assert_eq!(GetPixel(dc, 355, 219), rgb(0xff0000));
+            app.navigate(View::Home, 0);
+            app.shelf
+                .merge_history((0..8).map(|i| i.to_string()).collect());
+            app.history = vec![Item::default(); 2];
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            let buttons: Vec<_> = app
+                .targets
+                .iter()
+                .filter(|(r, a)| r.0 >= layout::X && matches!(a, Action::Send(Command::Play(_))))
+                .collect();
+            assert_eq!(buttons.len(), 8);
+            for (i, (r, _)) in buttons.into_iter().enumerate() {
+                assert!(r.1 + r.3 <= 590 - 98);
+                assert!(
+                    matches!(app.hit((r.0+15,r.1+15)),Some((_,Action::Send(Command::Play(uri)))) if uri==format!("spotify:playlist:{i}"))
+                );
+            }
+            if let Some(path) = std::env::var_os("SPOTIRUST_RECENT_BGRA") {
+                GdiFlush();
+                std::fs::write(
+                    path,
+                    std::slice::from_raw_parts(pixels.cast::<u8>(), 1044 * 697 * 4),
+                )
+                .unwrap();
+            }
+            app.history.clear();
             app.disconnect();
             res.prune_images();
             GdiplusShutdown(token);

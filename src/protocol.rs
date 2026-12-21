@@ -189,6 +189,9 @@ fn song(json: &Json) -> Option<Player> {
         context: nested(json, "context")
             .map(|o| text(&o, "uri"))
             .unwrap_or_default(),
+        context_name: nested(json, "context")
+            .and_then(|o| name(&o))
+            .unwrap_or_default(),
         shuffle: options
             .as_ref()
             .and_then(|o| o.GetNamedBoolean(&"shuffle".into()).ok())

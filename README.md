@@ -50,6 +50,10 @@ Arama sonuçlarında ve kitaplığında fare tekerleğiyle aşağı kaydırdık�
 
 Mavi çubuklar bu bilgisayarda Soloist veya Spotify masaüstünün çaldığı sesin frekans dağılımını soldan sağa bastan tize gösterir. Mini oynatıcı açıkken Windows işlem bazlı ses yakalama özelliğiyle 30 bant ölçülür. Mikrofon kullanılmaz ve ses diske kaydedilmez. Ses başka bir cihazdaysa veya Windows ses verisini sunmuyorsa gösterge boş kalır.
 
+**Son dinlediğin listeler** bölümünde son sekiz farklı çalma listesi yer alır. Çalma başladığında liste kitaplığın en üstüne taşınır. **Son şarkılar** düğmesi bu oturumdaki parça geçmişini gösterir. Liste içindeki şarkı adlarının yanında albüm kapakları görünür.
+
+Spotirust en fazla sekiz liste kimliğini şifreli Web API oturumuyla birlikte saklar. Bağlantıyı kestiğinde bu kayıt da silinir. Önceki sürümden gelen bağlantılarda yeni dinlemelerle geçmiş oluşur. Spotify’daki önceki dinlemeleri de almak için hesabını yeniden bağlayıp dinleme geçmişi iznini verebilirsin. Uygulama son 50 parçada Spotify’ın bildirdiği liste bilgilerini kullanır.
+
 ## Hesap bağlantısı
 
 Yerel mod ek geliştirici ayarı istemez. Uygulama içinde arama ve kitaplık için [Personal erişim koşullarını](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers) kontrol et. Uygulama sahibi için Premium gerekir.

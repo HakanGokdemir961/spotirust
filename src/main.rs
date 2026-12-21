@@ -94,6 +94,7 @@ impl Repeat {
 #[derive(Clone, Debug, Default)]
 struct Player {
     context: String,
+    context_name: String,
     shuffle: bool,
     repeat: Repeat,
     item: Item,
@@ -141,6 +142,9 @@ enum Command {
     PlayInList(String, String),
     Play(String),
     Browse(View, u32),
+    Remember(String),
+    PlaylistInfo(String),
+    Recent,
     Restore,
     Login(String),
     Logout,
@@ -148,7 +152,10 @@ enum Command {
 enum Reply {
     Player(Option<Player>),
     Page(Page),
-    Connected(String),
+    Connected(String, Vec<String>, bool),
+    Recent(Vec<String>),
+    PlaylistInfo(Option<Item>),
+    Stored,
     NoAccount,
     Offline(String),
     Expired(String),
