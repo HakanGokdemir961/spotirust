@@ -4,6 +4,8 @@
 
 ### Yeni Spotirust logosu
 
+- Logonun dışı ve dişlinin içindeki boşluklar artık şeffaf. Eski simgeyi görüyorsan bu sürümdeki **spotirust.exe** dosyasını yeniden indir.
+
 - Yeni yeşil dişli logosu Windows dosya simgesinde, görev çubuğunda, pencere başlığında ve uygulamanın içinde görünür.
 - Albüm kapağı olmadığında oynatıcı yeni logoyu gösterir. Windows dosya özelliklerinde artık sürüm numarası da yer alır.
 

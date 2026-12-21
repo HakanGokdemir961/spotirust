@@ -454,12 +454,16 @@ impl App {
         let bx = X + 26;
         let cy = y + hero / 2;
         let disc_x = bx + side - 42;
-        for i in (1..=side / 2 - 5).rev() {
-            c.circle(disc_x, cy, i, if i % 6 == 0 { 0x33373b } else { 0x111315 });
-        }
-        c.circle(disc_x, cy, side / 5, 0x718350);
         let p = self.player.clone();
-        c.sleeve(bx, y + 26, side, p.as_ref().and_then(|v| v.cover.as_ref()));
+        if let Some(cover) = p.as_ref().and_then(|v| v.cover.as_ref()) {
+            for i in (1..=side / 2 - 5).rev() {
+                c.circle(disc_x, cy, i, if i % 6 == 0 { 0x33373b } else { 0x111315 });
+            }
+            c.circle(disc_x, cy, side / 5, 0x718350);
+            c.sleeve(bx, y + 26, side, Some(cover));
+        } else {
+            c.logo(bx + (disc_x - side / 2 - bx) / 2, cy - side / 2, side);
+        }
         let tx = disc_x + side / 2 + 26;
         let tw = w - 56 - tx;
         let status = match &p {
