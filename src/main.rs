@@ -7,6 +7,7 @@ mod install;
 mod local;
 mod protocol;
 mod soloist;
+mod spectrum;
 mod ui;
 mod vault;
 
@@ -67,8 +68,34 @@ struct Item {
     uri: String,
     art: String,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Repeat {
+    #[default]
+    Off,
+    Context,
+    Track,
+}
+impl Repeat {
+    fn parse(value: &str) -> Self {
+        match value {
+            "context" => Self::Context,
+            "track" => Self::Track,
+            _ => Self::Off,
+        }
+    }
+    fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Context,
+            Self::Context => Self::Track,
+            Self::Track => Self::Off,
+        }
+    }
+}
 #[derive(Clone, Debug, Default)]
 struct Player {
+    context: String,
+    shuffle: bool,
+    repeat: Repeat,
     item: Item,
     playing: bool,
     position: u32,
@@ -92,7 +119,7 @@ enum View {
     Search(String),
     Liked,
     Lists,
-    Playlist(String, String),
+    Playlist(Item),
     Account,
     Soloist,
 }
@@ -109,6 +136,9 @@ enum Command {
     Previous,
     Seek(u32),
     Volume(u32),
+    Shuffle(bool),
+    Repeat(Repeat),
+    PlayInList(String, String),
     Play(String),
     Browse(View, u32),
     Restore,

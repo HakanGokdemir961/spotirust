@@ -1,5 +1,5 @@
 //! Spotify Soloist JSON commands and read-only projection of its playback state.
-use crate::{fail, Command, Item, Player, Result};
+use crate::{fail, Command, Item, Player, Repeat, Result};
 use std::{
     sync::mpsc,
     time::{SystemTime, UNIX_EPOCH},
@@ -82,11 +82,22 @@ pub fn playable(input: &str) -> Option<String> {
     }
     Some(format!("spotify:{kind}:{id}"))
 }
+pub fn repeat_commands(mode: Repeat) -> [String; 2] {
+    let (clear, set) = if mode == Repeat::Track {
+        ("context", "track")
+    } else {
+        ("track", "context")
+    };
+    [(clear, false), (set, mode != Repeat::Off)].map(|(kind, enabled)| {
+        format!(r#"{{"type":"command","command":"set_repeat_{kind}","enabled":{enabled}}}"#)
+    })
+}
 pub fn command(cmd: &Command, playing: bool) -> Result<String> {
     let (name, fields) = match cmd {
         Command::Toggle => (if playing { "pause" } else { "play" }, String::new()),
         Command::Previous => ("skip_prev", String::new()),
         Command::Next => ("skip_next", String::new()),
+        Command::Shuffle(on) => ("set_shuffle", format!(r#","enabled":{on}"#)),
         Command::Seek(ms) => ("seek", format!(r#","position_ms":{ms}"#)),
         Command::Volume(v) => ("set_volume", format!(r#","volume":{}"#, (*v).min(100))),
         Command::Play(input) => {
@@ -173,7 +184,18 @@ fn song(json: &Json) -> Option<Player> {
         .GetNamedNumber(&"volume".into())
         .ok()
         .map(|v| v.clamp(0., 100.) as u32);
+    let options = nested(json, "options");
     Some(Player {
+        context: nested(json, "context")
+            .map(|o| text(&o, "uri"))
+            .unwrap_or_default(),
+        shuffle: options
+            .as_ref()
+            .and_then(|o| o.GetNamedBoolean(&"shuffle".into()).ok())
+            .unwrap_or(false),
+        repeat: options
+            .map(|o| Repeat::parse(&text(&o, "repeat")))
+            .unwrap_or_default(),
         item: Item {
             title,
             artist,
@@ -245,11 +267,48 @@ mod tests {
         assert!(command(&Command::Play("bad".into()), false).is_err());
     }
     #[test]
+    fn playback_modes() {
+        assert_eq!(Repeat::Off.next(), Repeat::Context);
+        assert_eq!(Repeat::Context.next(), Repeat::Track);
+        assert_eq!(Repeat::Track.next(), Repeat::Off);
+        assert_eq!(
+            command(&Command::Shuffle(true), true).unwrap(),
+            r#"{"type":"command","command":"set_shuffle","enabled":true}"#
+        );
+        for (mode, first, second, enabled) in [
+            (Repeat::Off, "set_repeat_track", "set_repeat_context", false),
+            (
+                Repeat::Track,
+                "set_repeat_context",
+                "set_repeat_track",
+                true,
+            ),
+            (
+                Repeat::Context,
+                "set_repeat_track",
+                "set_repeat_context",
+                true,
+            ),
+        ] {
+            let [a, b] = repeat_commands(mode).map(|s| Json::Parse(&s.into()).unwrap());
+            assert_eq!(text(&a, "command"), first);
+            assert!(!a.GetNamedBoolean(&"enabled".into()).unwrap());
+            assert_eq!(text(&b, "command"), second);
+            assert_eq!(b.GetNamedBoolean(&"enabled".into()).unwrap(), enabled);
+        }
+    }
+    #[test]
     fn projects_nested_metadata() {
         let data = r#"{"type":"playback_state","is_active":true,"status":"paused","item":{"uri":"spotify:track:0123456789abcdefghijAB","decorations":{"identity":{"name":"Kıyı"},"creators":[{"entity":{"decorations":{"identity":{"name":"A"}}}}],"parent":{"entity":{"decorations":{"identity":{"name":"Ada"}}}},"playback":{"duration_ms":200000}}},"position":{"position_ms":12345},"volume":45}"#;
+        let data = data.replace(
+            r#""volume":45"#,
+            r#""volume":45,"options":{"shuffle":true,"repeat":"track"}"#,
+        );
         let Update::Playback(Some(p), true) = parse(&data.into()).unwrap() else {
             panic!()
         };
+        assert!(p.shuffle);
+        assert_eq!(p.repeat, Repeat::Track);
         assert_eq!(p.item.title, "Kıyı");
         assert_eq!(p.item.artist, "A");
         assert_eq!(p.item.album, "Ada");

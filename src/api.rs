@@ -1,5 +1,5 @@
 //! Spotify Web API. Network work and credentials stay on a dedicated worker.
-use crate::{auth, fail, Command, Item, Page, Player, Reply, Result, View};
+use crate::{auth, fail, Command, Item, Page, Player, Repeat, Reply, Result, View};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -165,13 +165,33 @@ fn page(obj: &Json, view: &View) -> Result<Page> {
         more: !string(&data, "next").is_empty(),
     })
 }
+fn play_body(uri: &str, list: Option<&str>) -> Result<String> {
+    if let Some(id) = uri
+        .strip_prefix("spotify:playlist:")
+        .filter(|s| valid_id(s))
+    {
+        return Ok(format!(r#"{{"context_uri":"spotify:playlist:{id}"}}"#));
+    }
+    if !uri.strip_prefix("spotify:track:").is_some_and(valid_id) {
+        return Err(fail("Geçersiz şarkı."));
+    }
+    match list {
+        Some(id) if valid_id(id) => Ok(format!(
+            r#"{{"context_uri":"spotify:playlist:{id}","offset":{{"uri":"{uri}"}}}}"#
+        )),
+        Some(_) => Err(fail("Geçersiz liste.")),
+        None => Ok(format!(r#"{{"uris":["{uri}"]}}"#)),
+    }
+}
 fn route(view: &View, offset: u32) -> Result<String> {
     let suffix = format!("limit={LIMIT}&offset={offset}");
     Ok(match view {
         View::Search(q) => format!("/search?type=track&q={}&{suffix}", auth::encode(q)?),
         View::Liked => format!("/me/tracks?{suffix}"),
         View::Lists => format!("/me/playlists?{suffix}"),
-        View::Playlist(id, _) if valid_id(id) => format!("/playlists/{id}/items?{suffix}"),
+        View::Playlist(item) if valid_id(&item.uri) => {
+            format!("/playlists/{}/items?{suffix}", item.uri)
+        }
         _ => return Err(fail("Geçersiz liste.")),
     })
 }
@@ -400,6 +420,14 @@ impl Web {
         let cover = self.image(&item.art).ok();
         let playing = obj.GetNamedBoolean(&"is_playing".into())?;
         Ok(Some(Player {
+            context: obj
+                .GetNamedObject(&"context".into())
+                .map(|o| string(&o, "uri"))
+                .unwrap_or_default(),
+            shuffle: obj
+                .GetNamedBoolean(&"shuffle_state".into())
+                .unwrap_or(false),
+            repeat: Repeat::parse(&string(&obj, "repeat_state")),
             item,
             position: number(&obj, "progress_ms"),
             volume,
@@ -492,15 +520,24 @@ impl Web {
                     None,
                 )?;
             }
-            Command::Play(uri) => {
-                if !uri.strip_prefix("spotify:track:").is_some_and(valid_id) {
-                    return Err(fail("Geçersiz şarkı."));
-                }
-                self.api(
-                    "PUT",
-                    "/me/player/play",
-                    Some(&format!(r#"{{"uris":["{uri}"]}}"#)),
-                )?;
+            Command::Shuffle(on) => {
+                self.api("PUT", &format!("/me/player/shuffle?state={on}"), None)?;
+            }
+            Command::Repeat(mode) => {
+                let state = match mode {
+                    Repeat::Off => "off",
+                    Repeat::Context => "context",
+                    Repeat::Track => "track",
+                };
+                self.api("PUT", &format!("/me/player/repeat?state={state}"), None)?;
+            }
+            Command::Play(uri) | Command::PlayInList(_, uri) => {
+                let list = if let Command::PlayInList(id, _) = cmd {
+                    Some(id.as_str())
+                } else {
+                    None
+                };
+                self.api("PUT", "/me/player/play", Some(&play_body(uri, list)?))?;
                 self.playing = true;
             }
         }
@@ -527,6 +564,18 @@ mod tests {
         assert_eq!(p.items.len(), 1);
         assert_eq!(p.items[0].artist, "A, B");
         assert_eq!(p.items[0].uri, "spotify:track:123xyz");
+    }
+    #[test]
+    fn play_playlist_context() {
+        assert_eq!(
+            play_body("spotify:track:abc", Some("xyz")).unwrap(),
+            r#"{"context_uri":"spotify:playlist:xyz","offset":{"uri":"spotify:track:abc"}}"#
+        );
+        assert_eq!(
+            play_body("spotify:playlist:xyz", None).unwrap(),
+            r#"{"context_uri":"spotify:playlist:xyz"}"#
+        );
+        assert!(play_body("spotify:track:abc", Some("bad/id")).is_err());
     }
     #[test]
     fn playlist_covers() {
@@ -557,7 +606,14 @@ mod tests {
     }
     #[test]
     fn rejects_non_ids() {
-        assert!(route(&View::Playlist("../me".into(), String::new()), 0).is_err());
+        assert!(route(
+            &View::Playlist(Item {
+                uri: "../me".into(),
+                ..Default::default()
+            }),
+            0
+        )
+        .is_err());
         assert!(!valid_id("id\""));
         assert!(!valid_id(""));
     }

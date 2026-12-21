@@ -235,11 +235,16 @@ impl Session {
         if !self.mode.paired() {
             return Err(fail("Telefondan Spotirust cihazını seç."));
         }
-        let data = protocol::command(&cmd, self.playing)?;
         if self.mode == Mode::Ready && matches!(cmd, Command::Play(_) | Command::Toggle) {
             socket.send(protocol::ACTIVATE)?;
         }
-        socket.send(&data)?;
+        if let Command::Repeat(mode) = cmd {
+            for data in protocol::repeat_commands(mode) {
+                socket.send(&data)?;
+            }
+        } else {
+            socket.send(&protocol::command(&cmd, self.playing)?)?;
+        }
         self.refresh = Some(Instant::now() + Duration::from_millis(350));
         Ok(())
     }

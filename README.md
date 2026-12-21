@@ -2,7 +2,7 @@
 
 Windows için Rust ile yazılmış Türkçe Spotify arayüzü. Spotify masaüstünü kapatıp sesi resmî Spotify Soloist üzerinden aynı bilgisayardan alabilirsin. Masaüstü kumandası ve Spotify Connect modları da kullanılabilir.
 
-**v0.2.2** ile çalma listelerini Spotify kapaklarıyla birlikte **Liste** veya **Izgara** görünümünde gezebilirsin.
+Soldaki **Kitaplığın** paneli açık kalır. Liste adına tıklayarak parçaları sağda açabilir, kapaktaki oynat simgesiyle listeyi başlatabilirsin. **Tüm listeler** grubunu daraltabilir veya **Varsayılan** yazısına tıklayarak kompakt görünüme geçebilirsin. **Kitaplığın** başlığı oynatıcıya, profil simgesi hesap ve Soloist ayarlarına götürür.
 
 [Windows x64 sürümleri](https://github.com/HakanGokdemir961/spotirust/releases) · [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
 
@@ -10,7 +10,7 @@ Windows için Rust ile yazılmış Türkçe Spotify arayüzü. Spotify masaüst�
 
 ## Spotify masaüstü kapalıyken dinleme
 
-1. Spotirust’ta **Soloist → İndir ve kur** düğmesine bas. Uygulama Windows x64 ZIP’ini doğrudan Spotify’dan indirir, içindeki `soloist.exe` dosyasını çıkarır ve seçer. Otomatik indirme başarısız olursa **Resmî sayfa** üzerinden paketi indirip çıkar ve **Dosya seç** ile dosyayı göster.
+1. **Kitaplığın** başlığının yanındaki profil simgesine tıkla ve **Soloist → İndir ve kur** düğmesine bas. Uygulama Windows x64 ZIP’ini doğrudan Spotify’dan indirir, içindeki `soloist.exe` dosyasını çıkarır ve seçer. Otomatik indirme başarısız olursa **Resmî sayfa** üzerinden paketi indirip çıkar ve **Dosya seç** ile dosyayı göster.
 2. Premium hesabınla [Soloist API anahtarı](https://developer.spotify.com/dashboard/soloist) oluştur. Anahtarı yalnızca Spotirust’ın Soloist alanına yapıştır ve **Kaydet ve başlat** düğmesine bas. Web API Client ID ayrı bir değerdir.
 3. Telefon ve bilgisayar aynı yerel ağdayken telefonda Spotify’ı aç. Cihaz listesinden **Spotirust**’ı seç. İlk [eşleştirme](https://developer.spotify.com/personal/documentation/soloist/concepts/authentication) tamamlandığında telefondaki uygulamayı kapatabilirsin.
 4. **Ara** alanına bir Spotify parça, albüm, bölüm veya çalma listesi bağlantısı yapıştırıp Enter’a bas. Bağlantıdan çalmak için Web API girişi gerekmez. İsimle arama, beğeniler ve çalma listelerini görüntülemek için **Hesap** bölümünden Web API’yi bağla.
@@ -36,9 +36,19 @@ Windows için Rust ile yazılmış Türkçe Spotify arayüzü. Spotify masaüst�
 | --- | --- | --- |
 | Gereksinim | Spotify masaüstü medya oturumu | Kendi Spotify Web API uygulaman ve etkin cihaz |
 | Arama | Sonuçlar Spotify’da açılır | Parçalar Spotirust’ta listelenir |
-| Beğeniler ve çalma listeleri | Spotify bağlantıları | Sayfalı, salt okunur görünüm |
+| Beğeniler ve çalma listeleri | Spotify bağlantıları | Aşağı kaydırdıkça yüklenen sonuçlar |
 | Ses düzeyi | Spotify’dan ayarlanır | Destekleyen cihazlarda ses çubuğu |
 | Mini oynatıcı | Var | Var |
+
+Arama sonuçlarında ve kitaplığında fare tekerleğiyle aşağı kaydırdıkça yeni sonuçlar listenin sonuna eklenir. Ses çubuğundaki noktayı sürükleyebilir veya çubuğun üzerinde fare tekerleğini kullanabilirsin. Soloist veya Spotify Connect etkinken Spotirust, Windows’ta kullanılabilen oynat/duraklat, durdur, önceki ve sonraki medya tuşlarını arka planda da dinler. Ses tuşları sistem sesini yönetir.
+
+**Karıştır** geçerli sırayı karıştırır. **Tekrar** düğmesi sırasıyla listeyi tekrarla, parçayı tekrarla ve kapalı seçeneklerine geçer. Yerel modda bu komutların çalışması Spotify masaüstü oturumunun Windows’a sunduğu denetimlere bağlıdır.
+
+Çalma listesini doğrudan başlatmak için kapağındaki **▶** simgesine tıkla. Kartın geri kalanı listeyi açar. Liste başlığının yanındaki karıştır simgesi seçtiğin listeyi karışık çalar. Liste zaten çalıyorsa karıştırmayı açar veya kapatır.
+
+**Ctrl + M** ile mini radyoyu açabilirsin. Sol kadran oynatır veya duraklatır. **RDM** karıştırır, **RPT** tekrarı değiştirir. Ses düzeyini destekleyen cihazlarda kadranın altındaki çubuğu veya fare tekerleğini kullanabilirsin.
+
+Mavi çubuklar bu bilgisayarda Soloist veya Spotify masaüstünün çaldığı sesin frekans dağılımını soldan sağa bastan tize gösterir. Mini oynatıcı açıkken Windows işlem bazlı ses yakalama özelliğiyle 30 bant ölçülür. Mikrofon kullanılmaz ve ses diske kaydedilmez. Ses başka bir cihazdaysa veya Windows ses verisini sunmuyorsa gösterge boş kalır.
 
 ## Hesap bağlantısı
 

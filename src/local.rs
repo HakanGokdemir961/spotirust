@@ -1,6 +1,7 @@
 //! Access only the Spotify desktop session. Never fall back to the system default player.
-use crate::{fail, Command, Item, Player, Reply, Result};
+use crate::{fail, Command, Item, Player, Repeat, Reply, Result};
 use std::sync::Arc;
+use windows::Media::MediaPlaybackAutoRepeatMode as Auto;
 use windows::{
     Media::Control::{
         GlobalSystemMediaTransportControlsSessionManager as Manager,
@@ -56,13 +57,22 @@ impl Local {
                 Command::Toggle => session.TryTogglePlayPauseAsync()?.join()?,
                 Command::Next => session.TrySkipNextAsync()?.join()?,
                 Command::Previous => session.TrySkipPreviousAsync()?.join()?,
+                Command::Shuffle(on) => session.TryChangeShuffleActiveAsync(*on)?.join()?,
+                Command::Repeat(mode) => session
+                    .TryChangeAutoRepeatModeAsync(match mode {
+                        Repeat::Off => Auto::None,
+                        Repeat::Context => Auto::List,
+                        Repeat::Track => Auto::Track,
+                    })?
+                    .join()?,
                 Command::Seek(ms) => session
                     .TryChangePlaybackPositionAsync(i64::from(*ms) * 10_000)?
                     .join()?,
                 Command::Poll => {
                     let props = session.TryGetMediaPropertiesAsync()?.join()?;
                     let timeline = session.GetTimelineProperties()?;
-                    let playing = session.GetPlaybackInfo()?.PlaybackStatus()? == Status::Playing;
+                    let info = session.GetPlaybackInfo()?;
+                    let playing = info.PlaybackStatus()? == Status::Playing;
                     let mut position = millis(timeline.Position()?.Duration);
                     // The system reports a position at LastUpdatedTime, not always at query time.
                     if playing {
@@ -90,6 +100,16 @@ impl Local {
                         self.cached = Some((item.art.clone(), thumbnail(&props).ok()))
                     }
                     return Ok(Reply::Player(Some(Player {
+                        context: String::new(),
+                        shuffle: info
+                            .IsShuffleActive()
+                            .and_then(|v| v.Value())
+                            .unwrap_or(false),
+                        repeat: match info.AutoRepeatMode().and_then(|v| v.Value()) {
+                            Ok(Auto::Track) => Repeat::Track,
+                            Ok(Auto::List) => Repeat::Context,
+                            _ => Repeat::Off,
+                        },
                         item,
                         playing,
                         position,

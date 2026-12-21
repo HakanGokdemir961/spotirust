@@ -1,5 +1,23 @@
 # Sürüm notları
 
+## v0.3.0
+
+### Kitaplığın
+
+- Eski menünün yerini sabit kitaplık paneli aldı. Solda listeleri kaydırırken sağda açık olan şarkılar yerinde kalır. **Tüm listeler** grubunu daraltabilir veya kompakt görünümü seçebilirsin.
+- Çalma listelerinde, beğenilerde ve arama sonuçlarında aşağı kaydırdıkça yeni sonuçlar yüklenir.
+- Kapaktaki **▶** simgesi listeyi başlatır. Liste adına tıklayınca kapak, liste sahibi ve oynatma denetimleri sağ tarafta açılır.
+
+### Oynatma ve mini radyo
+
+- Karışık çalma, liste tekrarı ve tek parça tekrarı eklendi. Ses çubuğundaki noktayı sürüklerken ses yüzdesini görebilirsin.
+- Windows medya tuşlarıyla oynatmayı duraklatabilir, sürdürebilir ve parça değiştirebilirsin. Arka planda kullanım için ilgili tuşların başka bir uygulama tarafından ayrılmamış olması gerekir.
+- **Ctrl + M** ile açılan mini radyoda ışıklı kadran ve 30 bantlı ses spektrumu var. Gösterge, bu bilgisayarda çalan Soloist veya Spotify masaüstü sesine tepki verir. Mikrofon kullanılmaz ve ses dosyası oluşturulmaz.
+
+### Windows x64 kurulumu
+
+Önceki Spotirust sürümünü kapat. Aşağıdaki **spotirust.exe** dosyasını indirip çalıştır. Hesap ve Soloist ayarlarına **Kitaplığın** başlığının yanındaki profil simgesinden ulaşabilirsin.
+
 ## v0.2.2
 
 ### Çalma listeleri

@@ -13,6 +13,8 @@ use windows_sys::Win32::{
 
 mod keyboard;
 mod layout;
+mod radio;
+mod volume;
 use soloist::{Event, Mode, Port, Request};
 use windows_sys::Win32::UI::Controls::{EM_SETLIMITTEXT, EM_SETPASSWORDCHAR, EM_SETSEL};
 #[derive(Clone, Debug)]
@@ -29,29 +31,43 @@ enum Action {
     Cancel,
     Seek,
     Volume,
-    Page(u32),
     Grid(bool),
+    Compact,
+    Fold,
+    RefreshShelf,
+    ShufflePlaylist(String),
     Item(Item),
 }
 #[derive(Default)]
 struct PlaylistCovers {
     images: std::collections::HashMap<String, Arc<[u8]>>,
     pending: Option<mpsc::Receiver<(String, Arc<[u8]>)>>,
+    requests: Option<mpsc::Sender<String>>,
+    queued: std::collections::HashSet<String>,
 }
 impl PlaylistCovers {
-    fn load(&mut self, items: &[Item]) {
-        let mut urls = Vec::new();
+    fn load(&mut self, items: &[Item], first: bool) {
+        if first {
+            self.images
+                .retain(|url, _| items.iter().any(|i| &i.art == url));
+        }
+        if self.requests.is_none() {
+            self.start();
+        }
         for item in items {
-            if !item.art.is_empty() && !urls.contains(&item.art) {
-                urls.push(item.art.clone());
+            if !item.art.is_empty()
+                && !self.images.contains_key(&item.art)
+                && self.queued.insert(item.art.clone())
+            {
+                if let Some(tx) = &self.requests {
+                    let _ = tx.send(item.art.clone());
+                }
             }
         }
-        self.images.retain(|url, _| urls.contains(url));
-        urls.retain(|url| !self.images.contains_key(url));
-        self.pending = None;
-        if urls.is_empty() {
-            return;
-        }
+    }
+    fn start(&mut self) {
+        let (requests, urls) = mpsc::channel::<String>();
+        self.requests = Some(requests);
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         std::thread::spawn(move || {
@@ -71,6 +87,19 @@ impl PlaylistCovers {
             unsafe { RoUninitialize() }
         });
     }
+}
+#[derive(Default)]
+struct Shelf {
+    lists: Vec<Item>,
+    offset: u32,
+    loading: bool,
+    more: bool,
+    failed: bool,
+    scroll: usize,
+    pending: usize,
+    capacity: usize,
+    folded: bool,
+    compact: bool,
 }
 struct App {
     solo: Port,
@@ -92,19 +121,26 @@ struct App {
     updated: Instant,
     last_draw: u32,
     player: Option<Player>,
+    media_keys: keyboard::MediaKeys,
+    volume: volume::Slider,
     history: Vec<Item>,
     view: View,
     items: Vec<Item>,
     covers: PlaylistCovers,
+    shelf: Shelf,
+    pending_shuffle: Option<(String, Instant)>,
     grid: bool,
     columns: usize,
     more: bool,
     offset: u32,
     scroll: usize,
+    scroll_pending: usize,
     capacity: usize,
     loading: bool,
     notice: Option<(String, Instant)>,
     mini: bool,
+    radio_start: Instant,
+    meter: spectrum::Meter,
     normal: RECT,
     targets: Vec<(Rect, Action)>,
     mouse: (i32, i32),
@@ -139,19 +175,26 @@ impl App {
             updated: now,
             last_draw: 0,
             player: None,
+            media_keys: Default::default(),
+            volume: Default::default(),
             history: vec![],
             view: View::Home,
             items: vec![],
             covers: PlaylistCovers::default(),
+            shelf: Default::default(),
+            pending_shuffle: None,
             grid: false,
             columns: 1,
             more: false,
             offset: 0,
             scroll: 0,
+            scroll_pending: 0,
             capacity: 0,
             loading: false,
             notice: None,
             mini: false,
+            radio_start: now,
+            meter: Default::default(),
             normal: RECT::default(),
             targets: vec![],
             mouse: (-1, -1),
@@ -169,6 +212,16 @@ impl App {
         self.notice = Some((msg.into(), Instant::now() + Duration::from_secs(5)));
     }
     fn send(&mut self, cmd: Command) -> bool {
+        if matches!(
+            cmd,
+            Command::Play(_)
+                | Command::PlayInList(..)
+                | Command::Shuffle(_)
+                | Command::Toggle
+                | Command::Logout
+        ) {
+            self.pending_shuffle = None;
+        }
         if self.solo.enabled()
             && !matches!(
                 cmd,
@@ -199,14 +252,52 @@ impl App {
             true
         }
     }
+    fn fetch_shelf(&mut self, offset: u32) {
+        if self.connected && !self.shelf.loading {
+            self.shelf.loading = self.send(Command::Browse(View::Lists, offset));
+            self.shelf.failed = !self.shelf.loading;
+            if self.shelf.loading {
+                self.shelf.offset = offset;
+                if self.view == View::Lists {
+                    self.loading = true;
+                }
+            }
+        }
+    }
+    fn scroll_shelf(&mut self, steps: isize) {
+        if self.shelf.folded {
+            return;
+        }
+        let end = self.shelf.lists.len().saturating_sub(self.shelf.capacity);
+        let desired = self.shelf.scroll.saturating_add_signed(steps);
+        self.shelf.scroll = desired.min(end);
+        self.shelf.pending = if self.shelf.more {
+            desired.saturating_sub(end)
+        } else {
+            0
+        };
+        if steps > 0 && self.shelf.more && self.shelf.scroll + 1 >= end {
+            self.fetch_shelf(self.shelf.offset + LIMIT);
+        }
+    }
     fn navigate(&mut self, view: View, offset: u32) {
-        self.covers.pending = None;
         self.columns = 1;
         self.items.clear();
         self.more = false;
         self.offset = offset;
         self.scroll = 0;
+        self.scroll_pending = 0;
+        self.capacity = 0;
         self.view = view;
+        if self.connected && self.view == View::Lists {
+            self.items.clone_from(&self.shelf.lists);
+            self.more = self.shelf.more;
+            self.loading = self.shelf.loading;
+            if self.items.is_empty() {
+                self.fetch_shelf(0);
+            }
+            return;
+        }
         self.loading = self.connected
             && match &self.view {
                 View::Liked | View::Lists | View::Playlist(..) => true,
@@ -214,6 +305,37 @@ impl App {
                 _ => false,
             }
             && self.send(Command::Browse(self.view.clone(), offset));
+    }
+    fn load_more(&mut self) {
+        if self.connected && self.more && !self.loading {
+            if self.view == View::Lists {
+                self.fetch_shelf(self.shelf.offset + LIMIT);
+                return;
+            }
+            let next = self.offset + LIMIT;
+            if self.send(Command::Browse(self.view.clone(), next)) {
+                self.offset = next;
+                self.loading = true;
+            }
+        }
+    }
+    fn scroll_rows(&mut self, steps: isize) {
+        let count = if self.view == View::Home {
+            self.history.len().saturating_sub(1)
+        } else {
+            self.items.len().div_ceil(self.columns)
+        };
+        let end = count.saturating_sub(self.capacity);
+        let desired = self.scroll.saturating_add_signed(steps);
+        self.scroll = desired.min(end);
+        self.scroll_pending = if self.more {
+            desired.saturating_sub(end)
+        } else {
+            0
+        };
+        if steps > 0 && self.scroll + 1 >= end {
+            self.load_more();
+        }
     }
     fn download_events(&mut self) -> bool {
         let Some(channel) = self.download.as_ref() else {
@@ -307,6 +429,7 @@ impl App {
         dirty
     }
     fn solo_request(&mut self, request: Request) {
+        self.pending_shuffle = None;
         if self.solo.tx.try_send(request).is_ok() {
             self.solo.mode = Mode::Starting;
             self.solo.problem.clear();
@@ -318,6 +441,8 @@ impl App {
         }
     }
     fn disconnect(&mut self) {
+        self.shelf = Shelf::default();
+        self.pending_shuffle = None;
         self.covers = PlaylistCovers::default();
         self.connected = false;
         self.profile.clear();
@@ -336,10 +461,11 @@ impl App {
     fn tick(&mut self) -> bool {
         let now = Instant::now();
         let mut dirty = self.solo_events();
+        dirty |= self.volume.expire();
         if let Some(rx) = &self.covers.pending {
             for (url, data) in rx.try_iter() {
                 self.covers.images.insert(url, data);
-                dirty |= self.view == View::Lists;
+                dirty = true;
             }
         }
         while let Ok((remote, cmd, outcome, saved)) = self.inbox.try_recv() {
@@ -379,10 +505,40 @@ impl App {
                     self.next_poll = now + Duration::from_secs(if remote { 8 } else { 3 });
                 }
                 if let Command::Browse(ref view, n) = cmd {
-                    if *view != self.view || n != self.offset {
-                        continue;
+                    if *view == View::Lists {
+                        if !self.shelf.loading || n != self.shelf.offset {
+                            continue;
+                        }
+                        self.shelf.loading = false;
+                        if self.view == View::Lists {
+                            self.loading = false;
+                        }
+                        dirty = true;
+                        if let Ok(Reply::Page(page)) = &outcome {
+                            if n == 0 {
+                                self.shelf.lists.clear();
+                            }
+                            self.covers.load(&page.items, n == 0);
+                            self.shelf.lists.extend_from_slice(&page.items);
+                            self.shelf.more = page.more;
+                            self.shelf.scroll += std::mem::take(&mut self.shelf.pending);
+                            if self.view != View::Lists {
+                                continue;
+                            }
+                            if n == 0 {
+                                self.items.clear();
+                            }
+                        } else {
+                            self.shelf.failed = true;
+                            self.shelf.pending = 0;
+                            self.shelf.offset = n.saturating_sub(LIMIT);
+                        }
+                    } else {
+                        if *view != self.view || n != self.offset || !self.loading {
+                            continue;
+                        }
+                        self.loading = false
                     }
-                    self.loading = false
                 }
             }
             dirty |= !matches!(outcome, Ok(Reply::Player(None)));
@@ -400,11 +556,15 @@ impl App {
                     self.updated = now;
                 }
                 Ok(Reply::Page(p)) => {
-                    if self.view == View::Lists {
-                        self.covers.load(&p.items);
-                    }
-                    self.items = p.items;
+                    self.items.extend(p.items);
                     self.more = p.more;
+                    self.scroll += std::mem::take(&mut self.scroll_pending);
+                    self.scroll = self.scroll.min(
+                        self.items
+                            .len()
+                            .div_ceil(self.columns)
+                            .saturating_sub(self.capacity),
+                    );
                 }
                 Ok(Reply::Expired(id)) => {
                     self.client_id = id;
@@ -431,6 +591,7 @@ impl App {
                 }
                 Ok(Reply::Connected(name)) => {
                     self.connected = true;
+                    self.fetch_shelf(0);
                     self.profile = name;
                     if !self.solo.enabled() {
                         self.player = None;
@@ -451,6 +612,14 @@ impl App {
                 }
                 Ok(Reply::Refresh) => self.next_poll = now + Duration::from_millis(400),
                 Err(e) => {
+                    if matches!(&cmd, Command::Browse(v,_) if *v!=View::Lists) && self.offset > 0 {
+                        self.offset -= LIMIT;
+                        self.scroll_pending = 0;
+                    }
+                    if matches!(&cmd,Command::Play(uri) if self.pending_shuffle.as_ref().is_some_and(|(target,_)|target==uri))
+                    {
+                        self.pending_shuffle = None;
+                    }
                     if matches!(cmd, Command::Logout) && !self.connected {
                         self.retry_at = Some(now + Duration::from_secs(30));
                     }
@@ -468,6 +637,28 @@ impl App {
                     self.tell(message);
                 }
             }
+        }
+        if !self.mini
+            && !self.shelf.folded
+            && !self.shelf.failed
+            && self.shelf.more
+            && self.shelf.capacity >= self.shelf.lists.len()
+        {
+            self.fetch_shelf(self.shelf.offset + LIMIT);
+        }
+        if !self.mini
+            && self.capacity > 0
+            && self.more
+            && !self.loading
+            && self.items.len() <= self.columns * self.capacity
+            && self.notice.is_none()
+        {
+            self.load_more();
+            dirty |= self.loading;
+        }
+        if self.pending_shuffle.is_some() {
+            self.finish_playlist_shuffle(now);
+            dirty |= self.pending_shuffle.is_none();
         }
         if !self.restoring && self.retry_at.is_some_and(|t| now >= t) {
             self.restoring = self.send(Command::Restore);
@@ -489,6 +680,25 @@ impl App {
             dirty = true
         }
         dirty
+    }
+    // Wait for the requested playlist so shuffle cannot affect the previous queue.
+    fn finish_playlist_shuffle(&mut self, now: Instant) {
+        let Some((uri, until)) = &self.pending_shuffle else {
+            return;
+        };
+        if now >= *until {
+            self.pending_shuffle = None;
+            self.tell("Liste doğrulanamadı. Karışık çalmayı tekrar dene.");
+        } else if let Some(p) = self
+            .player
+            .as_ref()
+            .filter(|p| p.context == *uri && p.playing)
+        {
+            self.pending_shuffle = None;
+            if !p.shuffle {
+                self.send(Command::Shuffle(true));
+            }
+        }
     }
     fn input(&self) -> String {
         let mut buf = [0u16; 2049];
@@ -533,8 +743,26 @@ impl App {
         self.notice = None;
         match action {
             Action::Go(v) => self.navigate(v, 0),
-            Action::Page(n) => self.navigate(self.view.clone(), n),
+            Action::Fold => self.shelf.folded = !self.shelf.folded,
+            Action::Compact => self.shelf.compact = !self.shelf.compact,
+            Action::RefreshShelf => self.fetch_shelf(if self.shelf.lists.is_empty() {
+                0
+            } else {
+                self.shelf.offset + LIMIT
+            }),
+            Action::ShufflePlaylist(uri) => {
+                if let Some(p) = self
+                    .player
+                    .as_ref()
+                    .filter(|p| p.context == uri && p.playing)
+                {
+                    self.send(Command::Shuffle(!p.shuffle));
+                } else if self.send(Command::Play(uri.clone())) {
+                    self.pending_shuffle = Some((uri, Instant::now() + Duration::from_secs(12)));
+                }
+            }
             Action::Grid(grid) => {
+                self.scroll_pending = 0;
                 self.scroll *= self.columns;
                 self.columns = 1;
                 self.grid = grid;
@@ -609,9 +837,15 @@ impl App {
             },
             Action::Item(item) => {
                 if self.view == View::Lists {
-                    self.navigate(View::Playlist(item.uri, item.title), 0)
+                    self.navigate(View::Playlist(item), 0)
                 } else if (self.connected || self.solo.enabled()) && !item.uri.is_empty() {
-                    self.send(Command::Play(item.uri));
+                    let command = match &self.view {
+                        View::Playlist(list) if !self.solo.enabled() => {
+                            Command::PlayInList(list.uri.clone(), item.uri)
+                        }
+                        _ => Command::Play(item.uri),
+                    };
+                    self.send(command);
                 } else {
                     self.search(format!("{} {}", item.title, item.artist))
                 }
@@ -625,6 +859,8 @@ impl App {
             if self.mini {
                 let r = self.normal;
                 self.mini = false;
+                self.meter = Default::default();
+                KillTimer(self.window, 2);
                 SetWindowPos(
                     self.window,
                     HWND_NOTOPMOST,
@@ -640,7 +876,9 @@ impl App {
                 }
                 GetWindowRect(self.window, &mut self.normal);
                 self.mini = true;
-                SetWindowPos(self.window, HWND_TOPMOST, 0, 0, 486, 142, SWP_NOMOVE);
+                self.radio_start = Instant::now();
+                SetTimer(self.window, 2, 40, None);
+                SetWindowPos(self.window, HWND_TOPMOST, 0, 0, 616, 201, SWP_NOMOVE);
             }
         }
     }
@@ -655,9 +893,7 @@ impl App {
                         ))
                     }
                 }
-                Action::Volume => {
-                    action = Action::Send(Command::Volume((ratio * 100.).round() as u32))
-                }
+                Action::Volume => return,
                 _ => {}
             }
             self.act(action)
@@ -673,10 +909,14 @@ impl App {
     fn sync_edit(&mut self, w: i32) {
         let rect = match self.view {
             View::Soloist if !self.mini && matches!(self.solo.mode, Mode::Off | Mode::Failed) => {
-                Some(Rect(273, 285, w - 512, 24))
+                Some(Rect(layout::X + 37, 285, w - layout::X - 276, 24))
             }
-            View::Account if self.show_login() && !self.mini => Some(Rect(276, 231, w - 484, 24)),
-            View::Search(_) if !self.mini => Some(Rect(256, 106, w - 466, 24)),
+            View::Account if self.show_login() && !self.mini => {
+                Some(Rect(layout::X + 40, 231, w - layout::X - 248, 24))
+            }
+            View::Search(_) if !self.mini => {
+                Some(Rect(layout::X + 20, 106, w - layout::X - 230, 24))
+            }
             _ => None,
         };
         unsafe {
@@ -743,13 +983,20 @@ unsafe fn size(window: HWND) -> (i32, i32) {
 unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_DESTROY => {
+            STATE.with(|cell| {
+                if let Ok(mut state) = cell.try_borrow_mut() {
+                    if let Some((app, _)) = state.as_mut() {
+                        app.media_keys.sync(window, false);
+                    }
+                }
+            });
             PostQuitMessage(0);
             return 0;
         }
         WM_ERASEBKGND => return 1,
         WM_GETMINMAXINFO => {
             let info = &mut *(lp as *mut MINMAXINFO);
-            info.ptMinTrackSize = POINT { x: 486, y: 142 };
+            info.ptMinTrackSize = POINT { x: 536, y: 201 };
             let full = STATE.with(|cell| {
                 cell.try_borrow()
                     .is_ok_and(|s| s.as_ref().is_some_and(|(a, _)| !a.mini))
@@ -778,6 +1025,15 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         let (app, res) = state.as_mut()?;
         let point = ((lp as i16) as i32, ((lp >> 16) as i16) as i32);
         let (w, h) = size(window);
+        if let Some(cmd) =
+            keyboard::media_action(msg, wp, lp, app.player.as_ref().is_some_and(|p| p.playing))
+        {
+            if msg != WM_KEYDOWN || lp & (1 << 30) == 0 {
+                app.send(cmd);
+            }
+            InvalidateRect(window, null(), 0);
+            return Some(1);
+        }
         match msg {
             WM_PAINT => {
                 let mut ps = PAINTSTRUCT::default();
@@ -786,15 +1042,75 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 EndPaint(window, &ps);
                 return Some(0);
             }
-            WM_TIMER => {
-                if IsIconic(window) != 0 {
-                    app.solo_events();
+            WM_TIMER if wp == 3 => {
+                if !app.volume.animate() {
+                    KillTimer(window, 3);
+                }
+                InvalidateRect(window, null(), 0);
+                return Some(0);
+            }
+            WM_TIMER if wp == 2 => {
+                let active = app.mini
+                    && IsIconic(window) == 0
+                    && app.player.as_ref().is_some_and(|p| p.playing);
+                app.meter.update(active, app.solo.enabled());
+                if !app.mini
+                    || IsIconic(window) != 0
+                    || (!app.player.as_ref().is_some_and(|p| p.playing)
+                        && app.radio_start.elapsed() > Duration::from_millis(1500))
+                {
                     return Some(0);
                 }
-                if !app.tick() {
+                InvalidateRect(window, null(), 0);
+                return Some(0);
+            }
+            WM_TIMER => {
+                let dirty = if IsIconic(window) != 0 {
+                    app.solo_events();
+                    false
+                } else {
+                    app.tick()
+                };
+                let active = if app.solo.enabled() {
+                    app.solo.mode == Mode::Active
+                } else {
+                    app.connected && app.player.is_some()
+                };
+                app.media_keys.sync(window, active);
+                if !dirty {
                     return Some(0);
                 }
                 res.prune_images();
+            }
+            WM_LBUTTONDOWN => {
+                if let Some((r, Action::Volume)) = app.hit(point) {
+                    SetFocus(window);
+                    SetCapture(window);
+                    app.mouse = point;
+                    app.begin_volume(r, point.0);
+                    SetTimer(window, 3, 16, None);
+                } else {
+                    return None;
+                }
+            }
+            WM_MOUSEMOVE if app.volume.drag.is_some() => {
+                app.mouse = point;
+                app.drag_volume(point.0, false);
+                SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+                InvalidateRect(window, null(), 0);
+                return Some(0);
+            }
+            WM_CAPTURECHANGED | WM_CANCELMODE if app.volume.drag.is_some() => {
+                app.drag_volume(app.mouse.0, true);
+                if msg == WM_CANCELMODE {
+                    ReleaseCapture();
+                }
+                SetTimer(window, 3, 16, None);
+            }
+            WM_LBUTTONUP if app.volume.drag.is_some() => {
+                app.drag_volume(point.0, true);
+                ReleaseCapture();
+                SetTimer(window, 3, 16, None);
             }
             WM_MOUSEMOVE => {
                 let old = app.hit(app.mouse).map(|(r, _)| r);
@@ -812,18 +1128,19 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 SetFocus(window);
                 app.click(point);
             }
+            WM_MOUSEWHEEL
+                if app.mini || matches!(app.hit(app.mouse), Some((_, Action::Volume))) =>
+            {
+                app.wheel_volume(((wp >> 16) as i16).signum() as i32);
+            }
             WM_MOUSEWHEEL => {
-                let n = if app.view == View::Home {
-                    app.history.len().saturating_sub(1)
+                let direction = -((wp >> 16) as i16 as isize).signum();
+                if app.mouse.0 >= 0 && app.mouse.0 < layout::SIDE && app.mouse.1 < h - 98 {
+                    app.scroll_shelf(direction * 2);
                 } else {
-                    app.items.len().div_ceil(app.columns)
-                };
-                let steps =
-                    -((wp >> 16) as i16 as isize).signum() * if app.columns > 1 { 1 } else { 2 };
-                app.scroll = app
-                    .scroll
-                    .saturating_add_signed(steps)
-                    .min(n.saturating_sub(app.capacity));
+                    let steps = direction * if app.columns > 1 { 1 } else { 2 };
+                    app.scroll_rows(steps);
+                }
             }
             WM_SIZE => {
                 if w == 0 {
@@ -1013,6 +1330,182 @@ mod tests {
     }
 
     #[test]
+    fn shuffle_waits_for_selected_playlist() {
+        let mut app = App::new(null_mut(), null_mut());
+        let (tx, rx) = mpsc::sync_channel(8);
+        app.web = tx;
+        app.connected = true;
+        let uri = "spotify:playlist:target".to_string();
+        app.player = Some(Player {
+            playing: true,
+            context: "spotify:playlist:other".into(),
+            ..Default::default()
+        });
+        app.act(Action::ShufflePlaylist(uri.clone()));
+        assert!(matches!(rx.try_recv(),Ok(Command::Play(id)) if id==uri));
+        app.finish_playlist_shuffle(Instant::now());
+        assert!(rx.try_recv().is_err());
+        app.player.as_mut().unwrap().context = uri.clone();
+        app.finish_playlist_shuffle(Instant::now());
+        assert!(matches!(rx.try_recv(), Ok(Command::Shuffle(true))));
+        assert!(app.pending_shuffle.is_none());
+        app.player.as_mut().unwrap().shuffle = true;
+        app.act(Action::ShufflePlaylist(uri));
+        assert!(matches!(rx.try_recv(), Ok(Command::Shuffle(false))));
+    }
+    #[test]
+    fn shelf_paging_is_independent_of_open_playlist() {
+        let mut app = App::new(null_mut(), null_mut());
+        let (tx, commands) = mpsc::sync_channel(8);
+        let (responses, inbox) = mpsc::channel();
+        app.web = tx;
+        app.inbox = inbox;
+        app.solo.mode = Mode::Ready;
+        responses
+            .send((
+                true,
+                Command::Restore,
+                Ok(Reply::Connected("Ada".into())),
+                true,
+            ))
+            .unwrap();
+        app.tick();
+        let respond = |offset: u32, more| {
+            let cmd = commands.try_recv().unwrap();
+            assert!(matches!(cmd,Command::Browse(View::Lists,n) if n==offset));
+            let items = (offset..offset + LIMIT)
+                .map(|i| Item {
+                    uri: i.to_string(),
+                    ..Default::default()
+                })
+                .collect();
+            responses
+                .send((true, cmd, Ok(Reply::Page(Page { items, more })), true))
+                .unwrap();
+        };
+        respond(0, true);
+        app.tick();
+        app.shelf.capacity = 4;
+        app.navigate(View::Playlist(app.shelf.lists[2].clone()), 0);
+        let cmd = commands.try_recv().unwrap();
+        let song = Item {
+            title: "Kıyı".into(),
+            ..Default::default()
+        };
+        responses
+            .send((
+                true,
+                cmd,
+                Ok(Reply::Page(Page {
+                    items: vec![song.clone()],
+                    more: false,
+                })),
+                true,
+            ))
+            .unwrap();
+        app.tick();
+        app.scroll_shelf(8);
+        respond(LIMIT, false);
+        app.tick();
+        assert_eq!(app.items, vec![song]);
+        assert_eq!(app.shelf.scroll, 8);
+        assert_eq!(app.shelf.lists.len(), 20);
+        app.navigate(View::Lists, 0);
+        assert_eq!(app.items, app.shelf.lists);
+        assert!(commands.try_recv().is_err());
+        app.disconnect();
+        assert!(app.shelf.lists.is_empty());
+    }
+    #[test]
+    fn continuous_scroll_appends_and_keeps_position() {
+        for columns in [1, 4] {
+            let mut app = App::new(null_mut(), null_mut());
+            let (tx, rx) = mpsc::sync_channel(8);
+            app.web = tx;
+            let (replies, inbox) = mpsc::channel();
+            app.inbox = inbox;
+            app.connected = true;
+            app.next_poll = Instant::now() + Duration::from_secs(30);
+            app.navigate(View::Lists, 0);
+            let page = |start: u32, more| {
+                Reply::Page(Page {
+                    items: (start..start + LIMIT)
+                        .map(|n| Item {
+                            uri: n.to_string(),
+                            ..Default::default()
+                        })
+                        .collect(),
+                    more,
+                })
+            };
+            replies
+                .send((true, rx.try_recv().unwrap(), Ok(page(0, true)), true))
+                .unwrap();
+            app.tick();
+            app.columns = columns;
+            app.capacity = 2;
+            let end = app.items.len().div_ceil(columns) - 2;
+            app.scroll = end;
+            app.scroll_rows(1);
+            app.scroll_rows(1);
+            let second = rx.try_recv().unwrap();
+            assert!(matches!(second, Command::Browse(View::Lists, LIMIT)));
+            assert!(rx.try_recv().is_err());
+            assert_eq!(app.items.len(), 10);
+            replies
+                .send((true, second, Ok(page(LIMIT, false)), true))
+                .unwrap();
+            app.tick();
+            assert_eq!(app.scroll, end + 1);
+            assert_eq!(app.items.len(), 20);
+            assert_eq!(app.items[10].uri, "10");
+            app.scroll_rows(-100);
+            assert_eq!(app.scroll, 0);
+            assert_eq!(app.items[0].uri, "0");
+            app.scroll_rows(100);
+            assert!(rx.try_recv().is_err());
+        }
+    }
+    #[test]
+    fn media_keys_and_app_commands() {
+        use keyboard::media_action;
+        use windows_sys::Win32::System::SystemServices::*;
+        assert!(matches!(
+            media_action(WM_HOTKEY, VK_MEDIA_NEXT_TRACK as usize, 0, true),
+            Some(Command::Next)
+        ));
+        assert!(matches!(
+            media_action(WM_KEYDOWN, VK_MEDIA_PREV_TRACK as usize, 0, true),
+            Some(Command::Previous)
+        ));
+        assert!(matches!(
+            media_action(
+                WM_APPCOMMAND,
+                0,
+                (APPCOMMAND_MEDIA_PLAY_PAUSE as isize) << 16,
+                false
+            ),
+            Some(Command::Toggle)
+        ));
+        assert!(media_action(WM_HOTKEY, VK_MEDIA_STOP as usize, 0, false).is_none());
+        assert!(media_action(WM_KEYDOWN, VK_VOLUME_UP as usize, 0, false).is_none());
+    }
+    #[test]
+    fn slider_follows_pointer_clamps_and_sends_final_value() {
+        let mut app = App::new(null_mut(), null_mut());
+        let (tx, rx) = mpsc::sync_channel(8);
+        app.web = tx;
+        app.connected = true;
+        app.begin_volume(Rect(10, 0, 116, 22), 68);
+        assert!(matches!(rx.try_recv(), Ok(Command::Volume(50))));
+        app.drag_volume(-500, false);
+        assert_eq!(app.volume.shown(75), 0);
+        app.drag_volume(999, true);
+        assert!(app.volume.drag.is_none());
+        assert_eq!(app.volume.shown(75), 100);
+        assert!(matches!(rx.try_iter().last(), Some(Command::Volume(100))));
+    }
+    #[test]
     fn render_and_navigate_offscreen() {
         unsafe {
             let screen = GetDC(null_mut());
@@ -1031,7 +1524,10 @@ mod tests {
             let mut res = Resources::default();
             Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
             GdiFlush();
-            assert!(app.hit((38, 140)).is_some());
+            assert!(matches!(
+                app.hit((35, 122)),
+                Some((_, Action::Go(View::Search(_))))
+            ));
             if let Some(path) = std::env::var_os("SPOTIRUST_PREVIEW_BGRA") {
                 std::fs::write(
                     path,
@@ -1039,12 +1535,15 @@ mod tests {
                 )
                 .unwrap();
             }
-            app.click((62, 382));
+            app.click((191, 37));
+            assert_eq!(app.view, View::Account);
+            Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
+            app.click((802, 44));
             assert_eq!(app.view, View::Soloist);
             Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
             GdiFlush();
             assert!(matches!(
-                app.hit((300, 180)),
+                app.hit((350, 180)),
                 Some((_, Action::InstallSoloist))
             ));
             if let Some(path) = std::env::var_os("SPOTIRUST_SETUP_BGRA") {
@@ -1059,7 +1558,7 @@ mod tests {
             tx.send(install::Event::Status("Test".into())).unwrap();
             assert!(app.download_events());
             Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
-            assert!(app.hit((300, 180)).is_none());
+            assert!(app.hit((350, 180)).is_none());
             tx.send(install::Event::Done("soloist.exe".into(), "fixture".into()))
                 .unwrap();
             assert!(app.download_events());
@@ -1089,7 +1588,7 @@ mod tests {
                 }
             }
             app.solo.mode = Mode::Off;
-            app.click((57, 190));
+            app.click((35, 122));
             assert_eq!(app.view, View::Search(String::new()));
             for v in [
                 View::Search(String::new()),
@@ -1130,18 +1629,31 @@ mod tests {
             app.items = (0..10)
                 .map(|i| Item {
                     title: format!("Liste {i}"),
+                    artist: "Test".into(),
                     uri: i.to_string(),
                     art: "cover".into(),
                     ..Default::default()
                 })
                 .collect();
             app.covers.images.insert("cover".into(), Arc::from(cover));
+            app.shelf.lists = app.items.clone();
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
-            assert_eq!(GetPixel(dc, 262, 119), rgb(0xff0000));
+            assert_eq!(GetPixel(dc, 314, 119), rgb(0xff0000));
+            assert_eq!(GetPixel(dc, 54, 234), rgb(0xff0000));
+            app.scroll_shelf(2);
+            assert_eq!(app.scroll, 0);
+            let (tx, rx) = mpsc::sync_channel(8);
+            app.web = tx;
+            app.click((329, 132));
+            assert_eq!(app.view, View::Lists);
+            assert!(matches!(rx.try_recv(),Ok(Command::Play(uri)) if uri=="spotify:playlist:0"));
             app.click((650, 44));
             assert!(app.grid);
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
-            assert_eq!(GetPixel(dc, 304, 150), rgb(0xff0000));
+            assert_eq!(GetPixel(dc, 354, 150), rgb(0xff0000));
+            app.click((387, 190));
+            assert_eq!(app.view, View::Lists);
+            assert!(matches!(rx.try_recv(),Ok(Command::Play(uri)) if uri=="spotify:playlist:0"));
             assert_eq!((app.columns, app.capacity), (4, 2));
             app.scroll = 1;
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
@@ -1149,13 +1661,101 @@ mod tests {
             app.click((560, 44));
             assert!(!app.grid);
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
-            assert!(matches!(app.hit((262,119)),Some((_,Action::Item(item))) if item.uri=="4"));
+            assert!(matches!(app.hit((314,119)),Some((_,Action::Item(item))) if item.uri=="4"));
+            app.click((314, 119));
+            assert!(
+                matches!(rx.try_recv(),Ok(Command::Browse(View::Playlist(list),0)) if list.title=="Liste 4")
+            );
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            assert_eq!(GetPixel(dc, 336, 126), rgb(0xff0000));
+            assert_eq!(app.shelf.scroll, 2);
+            assert!(
+                matches!(app.hit((110,236)),Some((_,Action::Go(View::Playlist(item)))) if item.uri=="2")
+            );
+            if let Some(path) = std::env::var_os("SPOTIRUST_SHELF_BGRA") {
+                GdiFlush();
+                std::fs::write(
+                    path,
+                    std::slice::from_raw_parts(pixels.cast::<u8>(), 1044 * 697 * 4),
+                )
+                .unwrap();
+            }
+            assert!(
+                matches!(app.hit((758,126)),Some((_,Action::Send(Command::Play(uri)))) if uri=="spotify:playlist:4")
+            );
+            assert!(
+                matches!(app.hit((818,126)),Some((_,Action::ShufflePlaylist(uri))) if uri=="spotify:playlist:4")
+            );
             app.disconnect();
             res.prune_images();
             GdiplusShutdown(token);
+            app.view = View::Home;
+            app.player = Some(Player {
+                item: Item {
+                    title: "Gece Yolculuğu".into(),
+                    artist: "Mavi Frekans".into(),
+                    duration: 224000,
+                    ..Default::default()
+                },
+                playing: true,
+                shuffle: true,
+                repeat: Repeat::Context,
+                position: 78000,
+                volume: Some(65),
+                device: "Spotirust".into(),
+                ..Default::default()
+            });
+            app.updated = Instant::now();
+            Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
+            assert!(matches!(
+                app.hit((414, 633)),
+                Some((_, Action::Send(Command::Shuffle(false))))
+            ));
+            assert!(matches!(
+                app.hit((630, 633)),
+                Some((_, Action::Send(Command::Repeat(Repeat::Track))))
+            ));
+            assert!(matches!(app.hit((968, 664)), Some((_, Action::Volume))));
+            assert_eq!(GetPixel(dc, 968, 660), rgb(GREEN));
             app.mini = true;
-            Canvas::paint(dc, 470, 103, &mut res, |c| app.layout(c, 470, 103));
-            assert!(matches!(app.hit((430, 45)), Some((_, Action::Mini))));
+            app.radio_start = Instant::now() - Duration::from_millis(550);
+            Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
+            assert!(matches!(app.hit((540, 132)), Some((_, Action::Mini))));
+            assert!(matches!(app.hit((79, 144)), Some((_, Action::Volume))));
+            assert_eq!(GetPixel(dc, 79, 140), rgb(0x39dfff));
+            assert!(matches!(
+                app.hit((67, 81)),
+                Some((_, Action::Send(Command::Toggle)))
+            ));
+            assert!(matches!(
+                app.hit((350, 132)),
+                Some((_, Action::Send(Command::Shuffle(false))))
+            ));
+            assert!(matches!(
+                app.hit((450, 132)),
+                Some((_, Action::Send(Command::Repeat(Repeat::Track))))
+            ));
+            assert!(matches!(app.hit((300, 98)), Some((_, Action::Seek))));
+            if let Some(path) = std::env::var_os("SPOTIRUST_RADIO_BGRA") {
+                GdiFlush();
+                std::fs::write(
+                    path,
+                    std::slice::from_raw_parts(pixels.cast::<u8>(), 1044 * 697 * 4),
+                )
+                .unwrap();
+            }
+            let mut frame = |level, playing| {
+                app.meter.levels = [level; spectrum::BANDS];
+                app.player.as_mut().unwrap().playing = playing;
+                Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
+                GdiFlush();
+                let pixels = std::slice::from_raw_parts(pixels.cast::<u32>(), 1044 * 697);
+                (40..92)
+                    .flat_map(|y| pixels[1044 * y + 430..1044 * y + 570].iter().copied())
+                    .collect::<Vec<_>>()
+            };
+            assert_ne!(frame(0., true), frame(0.9, true));
+            assert_eq!(frame(0., true), frame(0.9, false));
             SelectObject(dc, old);
             DeleteObject(bmp);
             DeleteDC(dc);

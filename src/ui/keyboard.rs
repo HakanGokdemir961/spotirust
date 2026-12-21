@@ -1,5 +1,61 @@
 use super::*;
 use std::cell::Cell;
+use windows_sys::Win32::System::SystemServices::*;
+
+const MEDIA_KEYS: [u16; 4] = [
+    VK_MEDIA_PLAY_PAUSE,
+    VK_MEDIA_NEXT_TRACK,
+    VK_MEDIA_PREV_TRACK,
+    VK_MEDIA_STOP,
+];
+
+#[derive(Default)]
+pub(super) struct MediaKeys {
+    active: bool,
+    registered: Vec<u16>,
+}
+impl MediaKeys {
+    pub(super) fn sync(&mut self, window: HWND, active: bool) {
+        if window.is_null() || active == self.active {
+            return;
+        }
+        self.active = active;
+        unsafe {
+            if active {
+                for key in MEDIA_KEYS {
+                    if RegisterHotKey(window, key as i32, MOD_NOREPEAT, key as u32) != 0 {
+                        self.registered.push(key);
+                    }
+                }
+            } else {
+                for key in self.registered.drain(..) {
+                    UnregisterHotKey(window, key as i32);
+                }
+            }
+        }
+    }
+}
+pub(super) fn media_action(msg: u32, wp: WPARAM, lp: LPARAM, playing: bool) -> Option<Command> {
+    let action = match msg {
+        WM_APPCOMMAND => ((lp >> 16) & 0xfff) as u32,
+        WM_HOTKEY | WM_KEYDOWN => match wp as u16 {
+            VK_MEDIA_NEXT_TRACK => APPCOMMAND_MEDIA_NEXTTRACK,
+            VK_MEDIA_PREV_TRACK => APPCOMMAND_MEDIA_PREVIOUSTRACK,
+            VK_MEDIA_PLAY_PAUSE => APPCOMMAND_MEDIA_PLAY_PAUSE,
+            VK_MEDIA_STOP => APPCOMMAND_MEDIA_STOP,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    match action {
+        APPCOMMAND_MEDIA_NEXTTRACK => Some(Command::Next),
+        APPCOMMAND_MEDIA_PREVIOUSTRACK => Some(Command::Previous),
+        APPCOMMAND_MEDIA_PLAY_PAUSE => Some(Command::Toggle),
+        APPCOMMAND_MEDIA_PLAY if !playing => Some(Command::Toggle),
+        APPCOMMAND_MEDIA_STOP | APPCOMMAND_MEDIA_PAUSE if playing => Some(Command::Toggle),
+        _ => None,
+    }
+}
 use windows_sys::Win32::UI::Controls::{
     EM_GETPASSWORDCHAR, EM_GETSEL, EM_REPLACESEL, EM_SCROLLCARET,
 };
@@ -22,6 +78,9 @@ pub(super) unsafe fn handle(window: HWND, edit: HWND, key: u16) -> bool {
     let ctrl = down(VK_CONTROL);
     let shift = down(VK_SHIFT);
     match (ctrl, shift, key) {
+        (_, _, key) if MEDIA_KEYS.contains(&key) => {
+            SendMessageW(window, WM_KEYDOWN, key as usize, 0);
+        }
         (_, _, VK_RETURN | VK_ESCAPE) | (true, false, VK_K | VK_M) => {
             SendMessageW(window, WM_APP, key as usize, 0);
         }
