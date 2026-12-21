@@ -1,5 +1,24 @@
 # Sürüm notları
 
+## v0.2.2
+
+### Çalma listeleri
+
+- **Liste** ve **Izgara** düğmeleriyle görünümü değiştirebilirsin. Izgara, pencere genişliğine göre sütun sayısını ayarlar.
+- Her iki görünümde de Spotify’dan gelen kapak, liste adı ve liste sahibi görünür. Kapaklar arka planda yüklenir. Kapak yoksa veya yüklenemezse çalma listesi simgesi gösterilir.
+
+### Otomatik bağlantı
+
+Spotirust, Web API oturumunu Windows kullanıcı hesabına bağlı olarak şifreleyip kaydeder ve sonraki açılışta yeniden bağlanır. Paylaşılan bir Windows oturumunda kaydı silmek için **Hesap → Bağlantıyı kes** seçeneğini kullan.
+
+### Windows x64 kurulumu
+
+Önceki sürümü kapatıp aşağıdaki **spotirust.exe** dosyasını indir ve çalıştır. Çalma listelerini görmek için **Hesap** ekranından Spotify hesabını bağla.
+
+### Test durumu
+
+30 otomatik test geçti, 2 test atlandı. Kapaklar ve görünüm geçişleri örnek verilerle sınandı. Canlı Spotify hesabıyla doğrulama yapılmadı.
+
 ## v0.2.1
 
 ### Yenilikler

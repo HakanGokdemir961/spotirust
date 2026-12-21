@@ -44,7 +44,30 @@ impl App {
                 View::Search(_) => "Ara",
                 View::Playlist(_, name) => name,
             };
-            c.text(Rect(X, 22, w - X - 218, 44), title, 30, 700, INK);
+            let lists = self.connected && self.view == View::Lists;
+            c.text(
+                Rect(X, 22, w - X - if lists { 360 } else { 218 }, 44),
+                title,
+                30,
+                700,
+                INK,
+            );
+            if lists {
+                self.button(
+                    c,
+                    Rect(w - 348, 27, 78, 35),
+                    "Liste",
+                    !self.grid,
+                    Action::Grid(false),
+                );
+                self.button(
+                    c,
+                    Rect(w - 264, 27, 84, 35),
+                    "Izgara",
+                    self.grid,
+                    Action::Grid(true),
+                );
+            }
             self.button(
                 c,
                 Rect(w - 164, 27, 132, 35),
@@ -148,7 +171,11 @@ impl App {
             if self.solo.enabled() {
                 self.solo.mode.label()
             } else if self.connected {
-                "Bağlantıyı yönet"
+                if self.profile.is_empty() {
+                    "Bağlantıyı yönet"
+                } else {
+                    &self.profile
+                }
             } else {
                 "Spotify hesabını bağla"
             },
@@ -522,7 +549,11 @@ impl App {
         if self.connected {
             c.text(
                 Rect(tx, 112, tw, 36),
-                "Spotify Connect etkin",
+                if self.profile.is_empty() {
+                    "Spotify Connect etkin"
+                } else {
+                    &self.profile
+                },
                 23,
                 700,
                 GREEN,
@@ -540,7 +571,11 @@ impl App {
             );
             c.text(
                 Rect(tx, 197, tw, 28),
-                "Çıkış yaptığında Web API oturumu bellekten silinir.",
+                if self.saved {
+                    "Hesabın bu bilgisayarda kayıtlı. Bağlantıyı kesersen kayıt silinir."
+                } else {
+                    "Oturum kaydedilemedi. Sonraki açılışta tekrar giriş yapman gerekebilir."
+                },
                 15,
                 400,
                 DIM,
@@ -552,6 +587,45 @@ impl App {
                 false,
                 Action::Send(Command::Logout),
             );
+        } else if self.restoring || self.retry_at.is_some() {
+            c.text(
+                Rect(tx, 112, tw, 36),
+                if self.profile.is_empty() {
+                    "Kayıtlı Spotify hesabı"
+                } else {
+                    &self.profile
+                },
+                23,
+                700,
+                INK,
+            );
+            c.text(
+                Rect(tx, 163, tw, 28),
+                if self.restoring {
+                    "Oturum açılıyor…"
+                } else {
+                    "Spotify’a ulaşılamadı. 30 saniye içinde yeniden denenecek."
+                },
+                15,
+                400,
+                DIM,
+            );
+            if !self.restoring {
+                self.button(
+                    c,
+                    Rect(tx, 239, 165, 40),
+                    "Yeniden dene",
+                    true,
+                    Action::Send(Command::Restore),
+                );
+                self.button(
+                    c,
+                    Rect(tx + 180, 239, 180, 40),
+                    "Bağlantıyı kes",
+                    false,
+                    Action::Send(Command::Logout),
+                );
+            }
         } else if self.login {
             c.text(Rect(tx, 114, tw, 39), "Tarayıcıda giriş yap", 24, 700, INK);
             c.text(
@@ -591,7 +665,7 @@ impl App {
             );
             c.text(
                 Rect(tx + 211, 369, tw - 211, 39),
-                "Client Secret gerekmez.",
+                "Bu Windows hesabında oturumun hatırlanır.",
                 14,
                 400,
                 DIM,
@@ -716,7 +790,11 @@ impl App {
                 DIM,
             );
         }
-        self.rows(c, w, h, top, false);
+        if self.view == View::Lists && self.grid {
+            self.playlist_grid(c, w, h, top);
+        } else {
+            self.rows(c, w, h, top, false);
+        }
         if self.offset > 0 {
             self.button(
                 c,
@@ -743,23 +821,78 @@ impl App {
             )
         }
     }
+    fn scrollbar(&mut self, c: &Canvas, w: i32, y: i32, height: i32, count: usize) {
+        self.scroll = self.scroll.min(count.saturating_sub(self.capacity));
+        if self.capacity < count {
+            let handle = height * self.capacity as i32 / count as i32;
+            let pos = (height - handle) * self.scroll as i32 / (count - self.capacity) as i32;
+            c.round(Rect(w - 20, y, 4, height), 2, PANEL);
+            c.round(Rect(w - 20, y + pos, 4, handle), 2, DIM);
+        }
+    }
+    fn playlist_cover(&self, c: &mut Canvas, item: &Item, x: i32, y: i32, size: i32) {
+        if !c.artwork(x, y, size, self.covers.images.get(&item.art)) {
+            let r = Rect(x, y, size, size);
+            c.round(r, 6, ACTIVE);
+            c.icon(r, "\u{e8fd}", size / 2, GREEN);
+        }
+    }
+    fn playlist_grid(&mut self, c: &mut Canvas, w: i32, h: i32, y: i32) {
+        let width = w - X - 32;
+        let height = h - 162 - y;
+        let cols = ((width + 12) / 150).max(1);
+        self.scroll = self.scroll * self.columns / cols as usize;
+        self.columns = cols as usize;
+        let pitch = (width + 12) / cols;
+        self.capacity = (height / 168).max(1) as usize;
+        let stride = (height / self.capacity as i32).min(pitch + 38);
+        let side = (pitch - 32).min(stride - 70).max(1);
+        self.scrollbar(c, w, y, height, self.items.len().div_ceil(self.columns));
+        let start = self.scroll * self.columns;
+        for i in 0..(self.capacity * self.columns).min(self.items.len() - start) {
+            let item = self.items[start + i].clone();
+            let left = X + i as i32 % cols * pitch;
+            let top = y + i as i32 / cols * stride;
+            let card = Rect(left, top, pitch - 12, stride - 10);
+            let hot = self.target(card, Action::Item(item.clone()));
+            c.round(card, 10, if hot { HOVER } else { PANEL });
+            self.playlist_cover(c, &item, left + (card.2 - side) / 2, top + 9, side);
+            c.text(
+                Rect(left + 10, top + side + 12, card.2 - 20, 22),
+                &item.title,
+                15,
+                600,
+                INK,
+            );
+            c.text(
+                Rect(left + 10, top + side + 34, card.2 - 20, 20),
+                &item.artist,
+                13,
+                400,
+                DIM,
+            );
+        }
+    }
     fn rows(&mut self, c: &mut Canvas, w: i32, h: i32, y: i32, history: bool) {
+        let height = h - if history { 112 } else { 162 } - y;
+        self.capacity = (height / 56).max(1) as usize;
+        self.scrollbar(
+            c,
+            w,
+            y,
+            height,
+            if history {
+                self.history.len().saturating_sub(1)
+            } else {
+                self.items.len()
+            },
+        );
+        let width = w - X - 32;
         let data = if history {
             &self.history[1..]
         } else {
             &self.items[..]
         };
-        let end = h - if history { 112 } else { 162 };
-        self.capacity = ((end - y) / 56).max(1) as usize;
-        self.scroll = self.scroll.min(data.len().saturating_sub(self.capacity));
-        let width = w - X - 32;
-        if self.capacity < data.len() {
-            let height = end - y;
-            let handle = height * self.capacity as i32 / data.len() as i32;
-            let pos = (height - handle) * self.scroll as i32 / (data.len() - self.capacity) as i32;
-            c.round(Rect(w - 20, y, 4, height), 2, PANEL);
-            c.round(Rect(w - 20, y + pos, 4, handle), 2, DIM);
-        }
         let rows = data
             .iter()
             .skip(self.scroll)
@@ -774,17 +907,32 @@ impl App {
                 c.round(r, 9, HOVER)
             }
             let current = self.player.as_ref().is_some_and(|p| p.item == item);
-            if hot || current {
-                c.icon(
-                    Rect(X, yy, 43, 54),
-                    if self.view == View::Lists {
-                        "\u{e76c}"
-                    } else {
-                        "\u{e768}"
-                    },
-                    15,
-                    GREEN,
+            if self.view == View::Lists {
+                self.playlist_cover(c, &item, X + 4, yy + 5, 44);
+                c.text(
+                    Rect(X + 62, yy + 3, width - 112, 24),
+                    &item.title,
+                    16,
+                    600,
+                    INK,
                 );
+                c.text(
+                    Rect(X + 62, yy + 27, width - 112, 22),
+                    &item.artist,
+                    14,
+                    400,
+                    DIM,
+                );
+                c.icon(
+                    Rect(w - 78, yy, 46, 54),
+                    "\u{e76c}",
+                    14,
+                    if hot { GREEN } else { DIM },
+                );
+                continue;
+            }
+            if hot || current {
+                c.icon(Rect(X, yy, 43, 54), "\u{e768}", 15, GREEN);
             } else {
                 c.center(
                     Rect(X, yy, 43, 54),

@@ -1,4 +1,4 @@
-//! Authorization Code + PKCE. No client secret, file or persistent token store.
+//! Authorization Code + PKCE. The browser handles passwords. Only the refresh session is persisted.
 use crate::{fail, open, Result};
 use std::{
     io::{BufRead, BufReader, Read, Write},

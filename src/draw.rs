@@ -65,7 +65,7 @@ impl Drop for Image {
 #[derive(Default)]
 pub struct Resources {
     fonts: HashMap<(i32, i32), HFONT>,
-    image: Option<Image>,
+    images: Vec<Image>,
 }
 impl Resources {
     pub fn font(&mut self, size: i32, weight: i32) -> HFONT {
@@ -93,8 +93,8 @@ impl Resources {
             )
         })
     }
-    pub fn forget_image(&mut self) {
-        self.image = None
+    pub fn prune_images(&mut self) {
+        self.images.retain(|img| Arc::strong_count(&img.data) > 1);
     }
 }
 impl Drop for Resources {
@@ -210,17 +210,18 @@ impl<'a> Canvas<'a> {
             self.round(Rect(x + i as i32 * 6, y - h / 2, 4, h), 2, GREEN);
         }
     }
-    pub fn sleeve(&mut self, x: i32, y: i32, s: i32, data: Option<&Arc<[u8]>>) {
+    pub fn artwork(&mut self, x: i32, y: i32, s: i32, data: Option<&Arc<[u8]>>) -> bool {
         if let Some(bytes) = data {
-            if self
-                .resources
-                .image
-                .as_ref()
-                .is_none_or(|i| !Arc::ptr_eq(&i.data, bytes))
-            {
-                self.resources.image = Image::new(bytes.clone());
-            }
-            if let Some(img) = &self.resources.image {
+            let images = &mut self.resources.images;
+            let index = images
+                .iter()
+                .position(|i| Arc::ptr_eq(&i.data, bytes))
+                .unwrap_or_else(|| {
+                    let index = images.len();
+                    images.extend(Image::new(bytes.clone()));
+                    index
+                });
+            if let Some(img) = images.get(index) {
                 unsafe {
                     let mut g = null_mut();
                     if GdipCreateFromHDC(self.dc, &mut g) == 0 {
@@ -228,11 +229,17 @@ impl<'a> Canvas<'a> {
                         let ok = GdipDrawImageRectI(g, img.image, x, y, s, s) == 0;
                         GdipDeleteGraphics(g);
                         if ok {
-                            return;
+                            return true;
                         }
                     }
                 }
             }
+        }
+        false
+    }
+    pub fn sleeve(&mut self, x: i32, y: i32, s: i32, data: Option<&Arc<[u8]>>) {
+        if self.artwork(x, y, s, data) {
+            return;
         }
         // Original, procedural sleeve for the disconnected state.
         self.fill(Rect(x, y, s, s), 0xbdf570);

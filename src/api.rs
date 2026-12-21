@@ -21,11 +21,44 @@ const TOKEN: &str = "https://accounts.spotify.com/api/token";
 const API: &str = "https://api.spotify.com/v1";
 
 #[derive(Default)]
+struct Session {
+    id: String,
+    refresh: String,
+    name: String,
+}
+impl Session {
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let mut lines = std::str::from_utf8(bytes).ok()?.split('\n');
+        let id = lines.next()?;
+        let refresh = lines.next()?;
+        let name = lines.next()?;
+        if !auth::valid_client(id)
+            || refresh.is_empty()
+            || refresh.chars().any(|c| c.is_whitespace() || c.is_control())
+            || lines.next().is_some()
+        {
+            return None;
+        }
+        Some(Self {
+            id: id.into(),
+            refresh: refresh.into(),
+            name: name.into(),
+        })
+    }
+    fn encode(&self) -> Vec<u8> {
+        format!("{}\n{}\n{}", self.id, self.refresh, self.name).into_bytes()
+    }
+}
+
+#[derive(Default)]
 pub struct Web {
     client: Option<HttpClient>,
-    id: String,
+    session: Session,
     access: String,
-    refresh: String,
+    pub(crate) saved: bool,
+    revoked: bool,
+    #[cfg(test)]
+    responses: std::collections::VecDeque<(i32, String)>,
     expires: Option<Instant>,
     cooldown: Option<Instant>,
     playing: bool,
@@ -41,6 +74,28 @@ fn number(obj: &Json, key: &str) -> u32 {
 }
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+fn cover_url(url: &str) -> bool {
+    let Some((host, _)) = url.strip_prefix("https://").and_then(|s| s.split_once('/')) else {
+        return false;
+    };
+    host.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        && [".scdn.co", ".spotifycdn.com", ".spotifycdn.net"]
+            .iter()
+            .any(|suffix| host.ends_with(suffix))
+}
+fn playlist_art(row: &Json) -> String {
+    let Ok(images) = row.GetNamedArray(&"images".into()) else {
+        return String::new();
+    };
+    (0..images.Size().unwrap_or_default())
+        .filter_map(|i| images.GetObjectAt(i).ok())
+        .map(|img| (number(&img, "width"), string(&img, "url")))
+        .filter(|(_, url)| cover_url(url))
+        .min_by_key(|(width, _)| (*width < 220, width.abs_diff(220)))
+        .map(|(_, url)| url)
+        .unwrap_or_default()
 }
 fn track(obj: &Json) -> Option<Item> {
     let id = string(obj, "id");
@@ -90,6 +145,7 @@ fn page(obj: &Json, view: &View) -> Result<Page> {
                 items.push(Item {
                     title: string(&row, "name"),
                     artist: owner,
+                    art: playlist_art(&row),
                     uri: id,
                     ..Default::default()
                 });
@@ -141,6 +197,10 @@ impl Web {
         if self.cooldown.is_some_and(|until| Instant::now() < until) {
             return Err(fail("Spotify istek sınırı. Biraz bekle."));
         }
+        #[cfg(test)]
+        if let Some((status, data)) = self.responses.pop_front() {
+            return self.parse_response(url, status, &data);
+        }
         let uri = Uri::CreateUri(&url.into())?;
         let req = HttpRequestMessage::Create(&HttpMethod::Create(&method.into())?, &uri)?;
         if url != TOKEN {
@@ -171,15 +231,39 @@ impl Web {
             .SendRequestAsync(&req)?
             .join()
             .map_err(|_| fail("Spotify'a ulaşılamadı. İnternet bağlantını kontrol et."))?;
-        match response.StatusCode()?.0 {
-            204 => Ok(None),
-            200..=299 => {
-                let data = response.Content()?.ReadAsStringAsync()?.join()?;
-                if data.is_empty() {
-                    Ok(None)
-                } else {
-                    Ok(Some(Json::Parse(&data)?))
-                }
+        let status = response.StatusCode()?.0;
+        if status == 429 {
+            let seconds = response
+                .Headers()?
+                .Lookup(&"Retry-After".into())
+                .ok()
+                .and_then(|s| s.to_string().parse::<u32>().ok())
+                .unwrap_or(30)
+                .max(1);
+            self.cooldown = Some(Instant::now() + Duration::from_secs(seconds.into()));
+        }
+        if status == 204 {
+            return Ok(None);
+        }
+        let data = if (200..300).contains(&status) || (url == TOKEN && status == 400) {
+            response.Content()?.ReadAsStringAsync()?.join()?.to_string()
+        } else {
+            String::new()
+        };
+        self.parse_response(url, status, &data)
+    }
+
+    fn parse_response(&mut self, url: &str, status: i32, data: &str) -> Result<Option<Json>> {
+        match status {
+            200..=299 if data.is_empty() => Ok(None),
+            200..=299 => Ok(Some(Json::Parse(&data.into())?)),
+            400 if url == TOKEN => {
+                self.revoked = Json::Parse(&data.into())
+                    .is_ok_and(|json| string(&json, "error") == "invalid_grant")
+                    && !self.session.refresh.is_empty();
+                Err(fail(
+                    "Spotify oturumu yenilenemedi. Hesap bağlantını kontrol et.",
+                ))
             }
             401 => {
                 self.expires = None;
@@ -191,17 +275,7 @@ impl Web {
             404 => Err(fail(
                 "İçerik veya cihaz bulunamadı. Spotify'da bir şarkı başlat.",
             )),
-            429 => {
-                let seconds = response
-                    .Headers()?
-                    .Lookup(&"Retry-After".into())
-                    .ok()
-                    .and_then(|s| s.to_string().parse::<u32>().ok())
-                    .unwrap_or(30)
-                    .max(1);
-                self.cooldown = Some(Instant::now() + Duration::from_secs(seconds.into()));
-                Err(fail("Spotify istek sınırı. Biraz bekle."))
-            }
+            429 => Err(fail("Spotify istek sınırı. Biraz bekle.")),
             _ if url == TOKEN => Err(fail(
                 "Giriş başarısız. Client ID ve yönlendirme adresini kontrol et.",
             )),
@@ -220,30 +294,65 @@ impl Web {
         self.access = access;
         let refresh = string(&json, "refresh_token");
         if !refresh.is_empty() {
-            self.refresh = refresh
+            self.session.refresh = refresh;
+            self.persist();
         }
         let seconds = number(&json, "expires_in").saturating_sub(60);
         self.expires = Some(Instant::now() + Duration::from_secs(seconds.into()));
         Ok(())
     }
 
-    fn api(&mut self, method: &str, path: &str, body: Option<&str>) -> Result<Option<Json>> {
+    fn persist(&mut self) {
+        self.saved =
+            !self.session.refresh.is_empty() && crate::vault::save(self.session.encode()).is_ok();
+    }
+
+    fn connected(&mut self) -> Reply {
+        if let Ok(Some(profile)) = self.request("GET", &format!("{API}/me"), None) {
+            let name = ["display_name", "account_id", "id"]
+                .iter()
+                .map(|k| string(&profile, k))
+                .find(|s| !s.trim().is_empty());
+            if let Some(name) = name {
+                let name: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
+                if !name.is_empty() && name != self.session.name {
+                    self.session.name = name;
+                    self.persist();
+                }
+            }
+        }
+        Reply::Connected(self.session.name.clone())
+    }
+
+    fn ensure_access(&mut self) -> Result<()> {
         if self.expires.is_none_or(|until| Instant::now() >= until) {
-            if self.refresh.is_empty() {
+            if self.session.refresh.is_empty() {
                 return Err(fail("Hesabını tekrar bağla."));
             }
             let form = format!(
                 "grant_type=refresh_token&client_id={}&refresh_token={}",
-                self.id,
-                auth::encode(&self.refresh)?
+                self.session.id,
+                auth::encode(&self.session.refresh)?
             );
             self.exchange(&form)?;
         }
-        self.request(method, &format!("{API}{path}"), body)
+        Ok(())
+    }
+
+    fn api(&mut self, method: &str, path: &str, body: Option<&str>) -> Result<Option<Json>> {
+        self.ensure_access()?;
+        let url = format!("{API}{path}");
+        let result = self.request(method, &url, body);
+        // Only a rejected bearer token clears expires. Never replay on a network error.
+        if result.is_err() && self.expires.is_none() && !self.session.refresh.is_empty() {
+            self.ensure_access()?;
+            return self.request(method, &url, body);
+        }
+        result
     }
 
     pub(crate) fn image(&mut self, url: &str) -> Result<Arc<[u8]>> {
-        if !url.starts_with("https://i.scdn.co/image/") {
+        if !cover_url(url) {
             return Err(fail("Kapak bulunamadı."));
         }
         if let Some((src, cover)) = &self.cover {
@@ -301,17 +410,46 @@ impl Web {
     }
 
     pub fn handle(&mut self, cmd: &Command, cancel: &AtomicBool) -> Result<Reply> {
+        let result = self.execute(cmd, cancel);
+        if self.revoked {
+            let id = std::mem::take(&mut self.session.id);
+            *self = Self::default();
+            crate::vault::forget()?;
+            return Ok(Reply::Expired(id));
+        }
+        result
+    }
+
+    fn execute(&mut self, cmd: &Command, cancel: &AtomicBool) -> Result<Reply> {
         match cmd {
+            Command::Restore => {
+                if self.session.refresh.is_empty() {
+                    let Some(session) = crate::vault::read(Session::decode)? else {
+                        return Ok(Reply::NoAccount);
+                    };
+                    self.session = session;
+                    self.saved = true;
+                }
+                if self.ensure_access().is_err() {
+                    return Ok(Reply::Offline(self.session.name.clone()));
+                }
+                return Ok(self.connected());
+            }
             Command::Login(id) => {
                 let form = auth::authorize(id, cancel)?;
                 if cancel.load(Ordering::Relaxed) {
                     return Err(fail("Giriş iptal edildi."));
                 }
+                self.session = Session {
+                    id: id.clone(),
+                    ..Default::default()
+                };
+                self.saved = false;
                 self.exchange(&form)?;
-                self.id = id.clone();
-                return Ok(Reply::Connected);
+                return Ok(self.connected());
             }
             Command::Logout => {
+                crate::vault::forget()?;
                 *self = Self::default();
                 return Ok(Reply::Disconnected);
             }
@@ -391,6 +529,20 @@ mod tests {
         assert_eq!(p.items[0].uri, "spotify:track:123xyz");
     }
     #[test]
+    fn playlist_covers() {
+        let data = Json::Parse(&r#"{"items":[
+            {"id":"a","images":[{"url":"https://i.scdn.co/image/big","width":640},{"url":"https://mosaic.scdn.co/300/abc","width":300}]},
+            {"id":"b","images":null},{"id":"c","images":[]},
+            {"id":"d","images":[{"url":"https://image-cdn-ak.spotifycdn.com/image/custom","width":null}]}
+        ]}"#.into()).unwrap();
+        let p = page(&data, &View::Lists).unwrap();
+        assert_eq!(p.items[0].art, "https://mosaic.scdn.co/300/abc");
+        assert!(p.items[1].art.is_empty() && p.items[2].art.is_empty());
+        assert!(p.items[3].art.ends_with("/custom"));
+        assert!(!cover_url("https://i.scdn.co.example.org/image/a"));
+        assert!(!cover_url("https://example.org?.scdn.co/a"));
+    }
+    #[test]
     fn playlist_and_saved_items() {
         for key in ["track", "item"] {
             let data = Json::Parse(
@@ -408,5 +560,127 @@ mod tests {
         assert!(route(&View::Playlist("../me".into(), String::new()), 0).is_err());
         assert!(!valid_id("id\""));
         assert!(!valid_id(""));
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    use crate::vault;
+
+    struct Cleanup;
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = vault::forget();
+        }
+    }
+    fn fixture() -> Session {
+        Session {
+            id: "b".repeat(32),
+            refresh: "fixture-refresh".into(),
+            name: "Çağrı 🎵".into(),
+        }
+    }
+    fn run(web: &mut Web, cmd: Command) -> Reply {
+        web.handle(&cmd, &AtomicBool::new(false)).unwrap()
+    }
+
+    #[test]
+    fn session_record_validates_fields() {
+        let session = fixture();
+        let decoded = Session::decode(&session.encode()).unwrap();
+        assert_eq!(decoded.name, session.name);
+        assert_eq!(decoded.refresh, session.refresh);
+        assert_eq!(decoded.id, session.id);
+        for data in [
+            "bad\ntoken\nname".to_string(),
+            format!("{}\n\nuser", session.id),
+            format!("{}\ntoken\nx\ny", session.id),
+        ] {
+            assert!(Session::decode(data.as_bytes()).is_none());
+        }
+    }
+
+    #[test]
+    fn remember_restart_rotate_and_logout() {
+        let _cleanup = Cleanup;
+        let mut first = Web::default();
+        assert!(matches!(
+            run(&mut first, Command::Restore),
+            Reply::NoAccount
+        ));
+        first.session.id = fixture().id;
+        first.responses.push_back((
+            200,
+            r#"{"access_token":"temporary","refresh_token":"fixture-refresh","expires_in":3600}"#
+                .into(),
+        ));
+        first
+            .responses
+            .push_back((200, r#"{"display_name":"Çağrı 🎵"}"#.into()));
+        first.exchange("test").unwrap();
+        assert!(matches!(first.connected(),Reply::Connected(n) if n==fixture().name));
+        assert!(first.saved);
+        drop(first);
+        let stored = vault::read(Session::decode).unwrap().unwrap();
+        assert_eq!(stored.encode(), fixture().encode());
+        let mut next = Web::default();
+        next.responses
+            .push_back((200, r#"{"access_token":"new","expires_in":3600}"#.into()));
+        next.responses.push_back((503, String::new()));
+        assert!(matches!(run(&mut next,Command::Restore),Reply::Connected(n) if n==fixture().name));
+        assert_eq!(next.session.refresh, fixture().refresh);
+        next.expires = None;
+        next.responses.push_back((
+            200,
+            r#"{"access_token":"third","refresh_token":"rotated","expires_in":3600}"#.into(),
+        ));
+        next.ensure_access().unwrap();
+        assert_eq!(
+            vault::read(Session::decode).unwrap().unwrap().refresh,
+            "rotated"
+        );
+        assert!(matches!(
+            run(&mut next, Command::Logout),
+            Reply::Disconnected
+        ));
+        assert!(matches!(
+            run(&mut Web::default(), Command::Restore),
+            Reply::NoAccount
+        ));
+    }
+
+    #[test]
+    fn refresh_once_when_spotify_rejects_access_token() {
+        let mut web = Web {
+            session: fixture(),
+            expires: Some(Instant::now() + Duration::from_secs(500)),
+            ..Default::default()
+        };
+        web.responses.extend([
+            (401, String::new()),
+            (200, r#"{"access_token":"valid","expires_in":3600}"#.into()),
+            (204, String::new()),
+        ]);
+        assert!(web.api("GET", "/me/player", None).unwrap().is_none());
+        assert_eq!(web.access, "valid");
+        assert!(web.responses.is_empty());
+    }
+
+    #[test]
+    fn preserve_offline_and_remove_revoked_account() {
+        let _cleanup = Cleanup;
+        vault::save(fixture().encode()).unwrap();
+        let mut web = Web::default();
+        web.responses.push_back((503, String::new()));
+        assert!(matches!(run(&mut web, Command::Restore), Reply::Offline(_)));
+        assert!(vault::read(Session::decode).unwrap().is_some());
+        web.responses
+            .push_back((400, r#"{"error":"invalid_grant"}"#.into()));
+        assert!(matches!(run(&mut web,Command::Restore),Reply::Expired(id) if id==fixture().id));
+        assert!(matches!(
+            run(&mut Web::default(), Command::Restore),
+            Reply::NoAccount
+        ));
     }
 }

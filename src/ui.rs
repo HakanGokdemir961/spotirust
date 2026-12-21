@@ -30,7 +30,47 @@ enum Action {
     Seek,
     Volume,
     Page(u32),
+    Grid(bool),
     Item(Item),
+}
+#[derive(Default)]
+struct PlaylistCovers {
+    images: std::collections::HashMap<String, Arc<[u8]>>,
+    pending: Option<mpsc::Receiver<(String, Arc<[u8]>)>>,
+}
+impl PlaylistCovers {
+    fn load(&mut self, items: &[Item]) {
+        let mut urls = Vec::new();
+        for item in items {
+            if !item.art.is_empty() && !urls.contains(&item.art) {
+                urls.push(item.art.clone());
+            }
+        }
+        self.images.retain(|url, _| urls.contains(url));
+        urls.retain(|url| !self.images.contains_key(url));
+        self.pending = None;
+        if urls.is_empty() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.pending = Some(rx);
+        std::thread::spawn(move || {
+            if unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_err() {
+                return;
+            }
+            {
+                let mut web = api::Web::default();
+                for url in urls {
+                    if let Ok(data) = web.image(&url) {
+                        if tx.send((url, data)).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            unsafe { RoUninitialize() }
+        });
+    }
 }
 struct App {
     solo: Port,
@@ -42,6 +82,10 @@ struct App {
     inbox: mpsc::Receiver<Answer>,
     cancel: Arc<AtomicBool>,
     connected: bool,
+    restoring: bool,
+    retry_at: Option<Instant>,
+    profile: String,
+    saved: bool,
     login: bool,
     poll_pending: bool,
     next_poll: Instant,
@@ -51,6 +95,9 @@ struct App {
     history: Vec<Item>,
     view: View,
     items: Vec<Item>,
+    covers: PlaylistCovers,
+    grid: bool,
+    columns: usize,
     more: bool,
     offset: u32,
     scroll: usize,
@@ -82,6 +129,10 @@ impl App {
             inbox,
             cancel,
             connected: false,
+            restoring: false,
+            retry_at: None,
+            profile: String::new(),
+            saved: false,
             login: false,
             poll_pending: false,
             next_poll: now,
@@ -91,6 +142,9 @@ impl App {
             history: vec![],
             view: View::Home,
             items: vec![],
+            covers: PlaylistCovers::default(),
+            grid: false,
+            columns: 1,
             more: false,
             offset: 0,
             scroll: 0,
@@ -118,7 +172,7 @@ impl App {
         if self.solo.enabled()
             && !matches!(
                 cmd,
-                Command::Login(_) | Command::Logout | Command::Browse(..)
+                Command::Restore | Command::Login(_) | Command::Logout | Command::Browse(..)
             )
         {
             if !self.solo.mode.paired() {
@@ -131,7 +185,9 @@ impl App {
             }
             return true;
         }
-        let channel = if self.connected || matches!(cmd, Command::Login(_) | Command::Logout) {
+        let channel = if self.connected
+            || matches!(cmd, Command::Restore | Command::Login(_) | Command::Logout)
+        {
             &self.web
         } else {
             &self.local
@@ -144,6 +200,8 @@ impl App {
         }
     }
     fn navigate(&mut self, view: View, offset: u32) {
+        self.covers.pending = None;
+        self.columns = 1;
         self.items.clear();
         self.more = false;
         self.offset = offset;
@@ -259,32 +317,73 @@ impl App {
             self.tell("Soloist işlemi başlatılamadı.")
         }
     }
+    fn disconnect(&mut self) {
+        self.covers = PlaylistCovers::default();
+        self.connected = false;
+        self.profile.clear();
+        self.saved = false;
+        self.history.clear();
+        if !self.solo.enabled() {
+            self.player = None;
+        }
+        self.poll_pending = false;
+        self.next_poll = Instant::now();
+        self.navigate(View::Account, 0);
+    }
+    fn show_login(&self) -> bool {
+        !self.connected && !self.login && !self.restoring && self.retry_at.is_none()
+    }
     fn tick(&mut self) -> bool {
         let now = Instant::now();
         let mut dirty = self.solo_events();
-        while let Ok((remote, cmd, outcome)) = self.inbox.try_recv() {
-            if self.solo.enabled()
-                && !matches!(
-                    cmd,
-                    Command::Login(_) | Command::Logout | Command::Browse(..)
-                )
-            {
-                continue;
+        if let Some(rx) = &self.covers.pending {
+            for (url, data) in rx.try_iter() {
+                self.covers.images.insert(url, data);
+                dirty |= self.view == View::Lists;
             }
-            if matches!(cmd, Command::Login(_)) {
-                self.login = false
-            } else if remote != self.connected {
-                continue;
+        }
+        while let Ok((remote, cmd, outcome, saved)) = self.inbox.try_recv() {
+            if remote {
+                if self.connected
+                    && self.saved
+                    && !saved
+                    && !matches!(outcome, Ok(Reply::Disconnected | Reply::Expired(_)))
+                {
+                    self.tell("Oturum kaydedilemedi. Sonraki açılışta giriş gerekebilir.");
+                    dirty = true;
+                }
+                self.saved = saved;
             }
-            if matches!(cmd, Command::Poll) {
-                self.poll_pending = false;
-                self.next_poll = now + Duration::from_secs(if remote { 8 } else { 3 });
-            }
-            if let Command::Browse(ref view, n) = cmd {
-                if *view != self.view || n != self.offset {
+            if !matches!(outcome, Ok(Reply::Expired(_))) {
+                if self.solo.enabled()
+                    && !matches!(
+                        cmd,
+                        Command::Restore
+                            | Command::Login(_)
+                            | Command::Logout
+                            | Command::Browse(..)
+                    )
+                {
                     continue;
                 }
-                self.loading = false
+                if matches!(cmd, Command::Restore | Command::Logout) {
+                    self.restoring = false;
+                    self.retry_at = None;
+                } else if matches!(cmd, Command::Login(_)) {
+                    self.login = false
+                } else if remote != self.connected && !matches!(cmd, Command::Logout) {
+                    continue;
+                }
+                if matches!(cmd, Command::Poll) {
+                    self.poll_pending = false;
+                    self.next_poll = now + Duration::from_secs(if remote { 8 } else { 3 });
+                }
+                if let Command::Browse(ref view, n) = cmd {
+                    if *view != self.view || n != self.offset {
+                        continue;
+                    }
+                    self.loading = false
+                }
             }
             dirty |= !matches!(outcome, Ok(Reply::Player(None)));
             match outcome {
@@ -301,26 +400,60 @@ impl App {
                     self.updated = now;
                 }
                 Ok(Reply::Page(p)) => {
+                    if self.view == View::Lists {
+                        self.covers.load(&p.items);
+                    }
                     self.items = p.items;
                     self.more = p.more;
                 }
-                Ok(Reply::Connected | Reply::Disconnected) => {
-                    self.connected = matches!(outcome, Ok(Reply::Connected));
+                Ok(Reply::Expired(id)) => {
+                    self.client_id = id;
+                    self.restoring = false;
+                    self.retry_at = None;
+                    self.disconnect();
+                    self.tell("Spotify izni sona erdi. Hesabını yeniden bağla.");
+                }
+                Ok(Reply::NoAccount) => {
+                    if self.view == View::Home && !self.solo.enabled() && self.player.is_none() {
+                        self.navigate(View::Account, 0);
+                    }
+                }
+                Ok(Reply::Offline(name)) => {
+                    self.profile = name;
+                    self.retry_at = Some(now + Duration::from_secs(30));
+                    self.tell("Kayıtlı hesaba ulaşılamadı. Otomatik olarak tekrar denenecek.");
+                }
+                Ok(Reply::Disconnected) => {
+                    self.retry_at = None;
+                    self.client_id.clear();
+                    self.disconnect();
+                    self.tell("Hesap bağlantısı kesildi. Yerel oturum silindi.");
+                }
+                Ok(Reply::Connected(name)) => {
+                    self.connected = true;
+                    self.profile = name;
                     if !self.solo.enabled() {
                         self.player = None;
                         self.history.clear();
                     }
                     self.poll_pending = false;
-                    self.navigate(View::Home, 0);
+                    if matches!(cmd, Command::Login(_)) {
+                        self.navigate(View::Home, 0);
+                    } else if matches!(self.view, View::Liked | View::Lists | View::Search(_)) {
+                        self.navigate(self.view.clone(), 0);
+                    }
                     self.next_poll = now;
-                    self.tell(if self.connected {
-                        "Spotify hesabın bağlandı."
-                    } else {
-                        "Hesap bağlantısı kesildi."
-                    });
+                    if !saved {
+                        self.tell("Hesap bağlandı ama kaydedilemedi. Tekrar giriş gerekebilir.");
+                    } else if matches!(cmd, Command::Login(_)) {
+                        self.tell("Spotify hesabın bu bilgisayara kaydedildi.");
+                    }
                 }
                 Ok(Reply::Refresh) => self.next_poll = now + Duration::from_millis(400),
                 Err(e) => {
+                    if matches!(cmd, Command::Logout) && !self.connected {
+                        self.retry_at = Some(now + Duration::from_secs(30));
+                    }
                     if matches!(cmd, Command::Poll) {
                         self.next_poll = now + Duration::from_secs(15)
                     }
@@ -336,7 +469,11 @@ impl App {
                 }
             }
         }
-        if !self.solo.enabled() && !self.poll_pending && now >= self.next_poll {
+        if !self.restoring && self.retry_at.is_some_and(|t| now >= t) {
+            self.restoring = self.send(Command::Restore);
+            dirty = true;
+        }
+        if !self.restoring && !self.solo.enabled() && !self.poll_pending && now >= self.next_poll {
             self.poll_pending = self.send(Command::Poll);
         }
         if self.notice.as_ref().is_some_and(|(_, until)| *until <= now) {
@@ -397,6 +534,22 @@ impl App {
         match action {
             Action::Go(v) => self.navigate(v, 0),
             Action::Page(n) => self.navigate(self.view.clone(), n),
+            Action::Grid(grid) => {
+                self.scroll *= self.columns;
+                self.columns = 1;
+                self.grid = grid;
+            }
+            Action::Send(Command::Restore) => {
+                if !self.restoring {
+                    self.restoring = self.send(Command::Restore);
+                }
+            }
+            Action::Send(Command::Logout) => {
+                if self.send(Command::Logout) {
+                    self.retry_at = None;
+                    self.restoring = true;
+                }
+            }
             Action::Send(cmd) => {
                 self.send(cmd);
             }
@@ -441,7 +594,7 @@ impl App {
                     }
                     self.solo_request(Request::Setup(path, key, self.installed_digest.clone()));
                 }
-                View::Account if !self.login && !self.connected => {
+                View::Account if self.show_login() => {
                     let id = self.input();
                     if !auth::valid_client(&id) {
                         self.tell("Spotify Dashboard'daki 32 karakterli Client ID değerini gir.");
@@ -522,9 +675,7 @@ impl App {
             View::Soloist if !self.mini && matches!(self.solo.mode, Mode::Off | Mode::Failed) => {
                 Some(Rect(273, 285, w - 512, 24))
             }
-            View::Account if !self.connected && !self.login && !self.mini => {
-                Some(Rect(276, 231, w - 484, 24))
-            }
+            View::Account if self.show_login() && !self.mini => Some(Rect(276, 231, w - 484, 24)),
             View::Search(_) if !self.mini => Some(Rect(256, 106, w - 466, 24)),
             _ => None,
         };
@@ -640,13 +791,10 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     app.solo_events();
                     return Some(0);
                 }
-                let connected = app.connected;
                 if !app.tick() {
                     return Some(0);
                 }
-                if connected != app.connected || app.player.is_none() {
-                    res.forget_image()
-                }
+                res.prune_images();
             }
             WM_MOUSEMOVE => {
                 let old = app.hit(app.mouse).map(|(r, _)| r);
@@ -668,9 +816,10 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let n = if app.view == View::Home {
                     app.history.len().saturating_sub(1)
                 } else {
-                    app.items.len()
+                    app.items.len().div_ceil(app.columns)
                 };
-                let steps = -((wp >> 16) as i16 as isize).signum() * 2;
+                let steps =
+                    -((wp >> 16) as i16 as isize).signum() * if app.columns > 1 { 1 } else { 2 };
                 app.scroll = app
                     .scroll
                     .saturating_add_signed(steps)
@@ -781,7 +930,7 @@ pub fn run() {
         SendMessageW(edit, WM_SETFONT, res.font(17, 400) as usize, 0);
         SendMessageW(edit, EM_SETLIMITTEXT, 256, 0);
         let mut app = App::new(hwnd, edit);
-        app.tick();
+        app.restoring = app.send(Command::Restore);
         STATE.with(|s| s.replace(Some((app, res))));
         SetTimer(hwnd, 1, 200, None);
         ShowWindow(hwnd, SW_SHOWNORMAL);
@@ -827,6 +976,40 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         panic!("No active Spotify media session")
+    }
+
+    #[test]
+    fn account_state_is_restored_and_cleared_with_soloist_active() {
+        let mut app = App::new(null_mut(), null_mut());
+        let (tx, rx) = mpsc::channel();
+        app.inbox = rx;
+        app.solo.mode = Mode::Ready;
+        app.restoring = true;
+        app.navigate(View::Account, 0);
+        tx.send((
+            true,
+            Command::Restore,
+            Ok(Reply::Offline("Ada".into())),
+            true,
+        ))
+        .unwrap();
+        assert!(app.tick());
+        assert!(!app.show_login() && app.retry_at.is_some());
+        tx.send((
+            true,
+            Command::Restore,
+            Ok(Reply::Connected("Ada".into())),
+            true,
+        ))
+        .unwrap();
+        assert!(app.tick());
+        assert!(app.connected && app.saved && app.retry_at.is_none());
+        assert_eq!(app.profile, "Ada");
+        tx.send((true, Command::Logout, Ok(Reply::Disconnected), false))
+            .unwrap();
+        assert!(app.tick());
+        assert!(app.show_login() && app.profile.is_empty() && !app.saved);
+        assert_eq!(app.solo.mode, Mode::Ready);
     }
 
     #[test]
@@ -918,6 +1101,58 @@ mod tests {
                 Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
                 assert!(!app.targets.is_empty());
             }
+            let mut token = 0;
+            let config = GdiplusStartupInput {
+                GdiplusVersion: 1,
+                ..Default::default()
+            };
+            assert_eq!(GdiplusStartup(&mut token, &config, null_mut()), 0);
+            // A solid red 8x8 24-bit BMP lets us verify the actual cover pixels.
+            let mut cover = [0u8; 246];
+            cover[..2].copy_from_slice(b"BM");
+            for (at, value) in [
+                (2, 246),
+                (10, 54),
+                (14, 40),
+                (18, 8),
+                (22, 8),
+                (26, 1),
+                (28, 24),
+                (34, 192),
+            ] {
+                cover[at] = value;
+            }
+            for pixel in cover[54..].chunks_exact_mut(3) {
+                pixel[2] = 255;
+            }
+            app.navigate(View::Lists, 0);
+            app.connected = true;
+            app.items = (0..10)
+                .map(|i| Item {
+                    title: format!("Liste {i}"),
+                    uri: i.to_string(),
+                    art: "cover".into(),
+                    ..Default::default()
+                })
+                .collect();
+            app.covers.images.insert("cover".into(), Arc::from(cover));
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            assert_eq!(GetPixel(dc, 262, 119), rgb(0xff0000));
+            app.click((650, 44));
+            assert!(app.grid);
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            assert_eq!(GetPixel(dc, 304, 150), rgb(0xff0000));
+            assert_eq!((app.columns, app.capacity), (4, 2));
+            app.scroll = 1;
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            assert!(matches!(app.hit((444,300)),Some((_,Action::Item(item))) if item.uri=="9"));
+            app.click((560, 44));
+            assert!(!app.grid);
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            assert!(matches!(app.hit((262,119)),Some((_,Action::Item(item))) if item.uri=="4"));
+            app.disconnect();
+            res.prune_images();
+            GdiplusShutdown(token);
             app.mini = true;
             Canvas::paint(dc, 470, 103, &mut res, |c| app.layout(c, 470, 103));
             assert!(matches!(app.hit((430, 45)), Some((_, Action::Mini))));

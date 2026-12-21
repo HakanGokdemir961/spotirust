@@ -1,6 +1,8 @@
 # Spotirust
 
-Windows için Rust ile yazılmış Türkçe Spotify arayüzü. v0.2.1 ile Spotify masaüstünü kapatıp sesi resmî Spotify Soloist üzerinden aynı bilgisayardan alabilirsin. Masaüstü kumandası ve Spotify Connect modları da kullanılabilir.
+Windows için Rust ile yazılmış Türkçe Spotify arayüzü. Spotify masaüstünü kapatıp sesi resmî Spotify Soloist üzerinden aynı bilgisayardan alabilirsin. Masaüstü kumandası ve Spotify Connect modları da kullanılabilir.
+
+**v0.2.2** ile çalma listelerini Spotify kapaklarıyla birlikte **Liste** veya **Izgara** görünümünde gezebilirsin.
 
 [Windows x64 sürümleri](https://github.com/HakanGokdemir961/spotirust/releases) · [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
 
@@ -47,7 +49,9 @@ Yerel mod ek geliştirici ayarı istemez. Uygulama içinde arama ve kitaplık i�
 3. Spotirust’ta **Hesap** ekranına yalnızca **Client ID** değerini yapıştır. İstersen `SPOTIFY_CLIENT_ID` ortam değişkenini de kullanabilirsin.
 4. **Bağlan** düğmesine bas ve tarayıcıda Spotify izinlerini inceleyip onayla. Spotify’da bir cihaz etkinleştir. Listede bir parçaya tıklamak o cihazda tek parçalık oynatma başlatır.
 
-Giriş [Authorization Code + PKCE](https://developer.spotify.com/personal/documentation/web-api/concepts/authorization-code-pkce-flow) kullanır. Client Secret veya parola girme. Web API oturum anahtarları ve en fazla 25 parçalık geçmiş yalnızca bellekte tutulur. Hesap bağlantısını kesmek Web API oturumunu temizler. Soloist ayrı yönetilir. Kalıcı izinleri [Spotify hesabından](https://www.spotify.com/account/apps/) kaldırabilirsin.
+Giriş [Authorization Code + PKCE](https://developer.spotify.com/personal/documentation/web-api/concepts/authorization-code-pkce-flow) kullanır. Client Secret veya parola girme. İlk başarılı bağlantıdan sonra Spotirust, Client ID, yenileme anahtarı ve varsa profil adını bu bilgisayarda geçerli Windows kullanıcısına bağlı olarak DPAPI ile şifreler ve `%LOCALAPPDATA%\Spotirust\spotify-session.bin` dosyasına kaydeder. Erişim anahtarı ve en fazla 25 parçalık geçmiş yalnızca bellekte tutulur.
+
+Sonraki açılışlarda uygulama kayıtlı hesabı otomatik bağlar. İnternet yoksa kayıt korunur ve bağlantı 30 saniyede bir yeniden denenir. Spotify izni sona erdiğinde veya iptal edildiğinde tekrar giriş gerekir. Paylaşılan Windows oturumlarında uygulamayı açan diğer kişiler kayıtlı hesabı kullanabilir. Hesabı değiştirmek veya kaydı silmek için **Hesap → Bağlantıyı kes** seçeneğini kullan. Soloist ayrı yönetilir. Kalıcı izinleri [Spotify hesabından](https://www.spotify.com/account/apps/) kaldırabilirsin.
 
 ## Kısayollar
 
@@ -100,3 +104,5 @@ Yerel medya oturumunu komut göndermeden sınamak için Spotify’da müzik aç�
 - Listelerde müzik parçaları gösterilir. Podcast bölümleri, erişilemeyen öğeler ve Spotify kimliği olmayan yerel dosyalar atlanır. Liste düzenleme desteklenmez.
 
 Kişisel kullanıma yönelik bağımsız projedir. Spotify ile resmî bir bağlantısı yoktur.
+
+Developed with OpenAI Codex

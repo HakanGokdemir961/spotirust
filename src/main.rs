@@ -8,6 +8,7 @@ mod local;
 mod protocol;
 mod soloist;
 mod ui;
+mod vault;
 
 use std::{
     ptr::null,
@@ -110,17 +111,21 @@ enum Command {
     Volume(u32),
     Play(String),
     Browse(View, u32),
+    Restore,
     Login(String),
     Logout,
 }
 enum Reply {
     Player(Option<Player>),
     Page(Page),
-    Connected,
+    Connected(String),
+    NoAccount,
+    Offline(String),
+    Expired(String),
     Disconnected,
     Refresh,
 }
-type Answer = (bool, Command, Result<Reply>);
+type Answer = (bool, Command, Result<Reply>, bool);
 type Sender = mpsc::SyncSender<Command>;
 
 fn worker(remote: bool, tx: mpsc::Sender<Answer>, cancel: Arc<AtomicBool>) -> Sender {
@@ -137,7 +142,7 @@ fn worker(remote: bool, tx: mpsc::Sender<Answer>, cancel: Arc<AtomicBool>) -> Se
                 } else {
                     local.handle(&command)
                 };
-                if tx.send((remote, command, result)).is_err() {
+                if tx.send((remote, command, result, web.saved)).is_err() {
                     break;
                 }
             }
