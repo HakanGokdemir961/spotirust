@@ -217,7 +217,7 @@ fn song(json: &Json) -> Option<Player> {
 
 pub enum Update {
     Auth(bool, bool),
-    Playback(Option<Player>, bool),
+    Playback(Option<Box<Player>>, bool),
     Changed,
     Rejected,
     Ignore,
@@ -227,7 +227,7 @@ pub fn parse(line: &HSTRING) -> Result<Update> {
     let active = || data.GetNamedBoolean(&"is_active".into()).unwrap_or(false);
     Ok(match text(&data, "type").as_str() {
         "auth_state" => Update::Auth(data.GetNamedBoolean(&"logged_in".into())?, active()),
-        "playback_state" => Update::Playback(song(&data), active()),
+        "playback_state" => Update::Playback(song(&data).map(Box::new), active()),
         "track_changed" | "playback_changed" | "volume_changed" | "device_changed"
         | "position_sync" => Update::Changed,
         "error" => Update::Rejected,

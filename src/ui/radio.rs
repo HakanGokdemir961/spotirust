@@ -69,8 +69,9 @@ impl App {
         let mid = (bottom - 116) / 2;
         let bars = (width / 3).min(180);
         let split = right - bars;
+        c.logo(left, 18, 16);
         c.text(
-            Rect(left, 19, width - 140, 16),
+            Rect(left + 21, 19, width - 166, 16),
             "S P O T I R U S T",
             12,
             800,

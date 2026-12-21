@@ -1388,14 +1388,24 @@ pub fn run() {
         }
         let instance = GetModuleHandleW(null());
         let class = wide("Spotirust.Window");
-        let wc = WNDCLASSW {
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            hIcon: LoadIconW(instance, 101usize as *const u16),
+            hIconSm: LoadImageW(
+                instance,
+                101usize as *const u16,
+                IMAGE_ICON,
+                GetSystemMetrics(SM_CXSMICON),
+                GetSystemMetrics(SM_CYSMICON),
+                0,
+            ),
             lpfnWndProc: Some(event),
             hInstance: instance,
             lpszClassName: class.as_ptr(),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
             ..Default::default()
         };
-        RegisterClassW(&wc);
+        RegisterClassExW(&wc);
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
@@ -1455,6 +1465,9 @@ pub fn run() {
             DispatchMessageW(&message);
         }
         STATE.with(|s| s.replace(None));
+        if !wc.hIconSm.is_null() {
+            DestroyIcon(wc.hIconSm);
+        }
         GdiplusShutdown(token);
     }
 }
@@ -1727,6 +1740,17 @@ mod tests {
         assert!(matches!(rx.try_iter().last(), Some(Command::Volume(100))));
     }
     #[test]
+    fn application_icon_is_embedded() {
+        unsafe {
+            let module = GetModuleHandleW(null());
+            for size in [16, 20, 24, 32, 40, 48, 64, 96, 128, 256] {
+                let icon = LoadImageW(module, 101usize as *const u16, IMAGE_ICON, size, size, 0);
+                assert!(!icon.is_null(), "Missing {size}px icon");
+                DestroyIcon(icon);
+            }
+        }
+    }
+    #[test]
     fn render_and_navigate_offscreen() {
         unsafe {
             let screen = GetDC(null_mut());
@@ -1842,7 +1866,7 @@ mod tests {
             ] {
                 cover[at] = value;
             }
-            for pixel in cover[54..].chunks_exact_mut(3) {
+            for pixel in cover[54..].as_chunks_mut::<3>().0 {
                 pixel[2] = 255;
             }
             app.navigate(View::Lists, 0);

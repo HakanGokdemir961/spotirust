@@ -5,7 +5,11 @@ use windows::core::{IUnknown, Interface};
 use windows_sys::Win32::{
     Foundation::RECT,
     Graphics::{Gdi::*, GdiPlus::*},
-    UI::Shell::SHCreateMemStream,
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{
+        Shell::SHCreateMemStream,
+        WindowsAndMessaging::{DestroyIcon, DrawIconEx, LoadImageW, DI_NORMAL, HICON, IMAGE_ICON},
+    },
 };
 
 pub const BG: u32 = 0x141619;
@@ -64,6 +68,7 @@ impl Drop for Image {
 }
 #[derive(Default)]
 pub struct Resources {
+    icons: HashMap<i32, HICON>,
     fonts: HashMap<(i32, i32), HFONT>,
     images: Vec<Image>,
 }
@@ -99,6 +104,11 @@ impl Resources {
 }
 impl Drop for Resources {
     fn drop(&mut self) {
+        for icon in self.icons.values() {
+            unsafe {
+                DestroyIcon(*icon);
+            }
+        }
         for font in self.fonts.values() {
             unsafe {
                 DeleteObject(*font);
@@ -205,9 +215,21 @@ impl<'a> Canvas<'a> {
     pub fn icon(&mut self, r: Rect, code: &str, size: i32, color: u32) {
         self.center(r, code, size, 0, color)
     }
-    pub fn logo(&self, x: i32, y: i32) {
-        for (i, h) in [12, 23, 32, 18, 10].into_iter().enumerate() {
-            self.round(Rect(x + i as i32 * 6, y - h / 2, 4, h), 2, GREEN);
+    pub fn logo(&mut self, x: i32, y: i32, size: i32) {
+        unsafe {
+            let icon = *self.resources.icons.entry(size).or_insert_with(|| {
+                LoadImageW(
+                    GetModuleHandleW(std::ptr::null()),
+                    101usize as *const u16,
+                    IMAGE_ICON,
+                    size,
+                    size,
+                    0,
+                )
+            });
+            if !icon.is_null() {
+                DrawIconEx(self.dc, x, y, icon, size, size, 0, null_mut(), DI_NORMAL);
+            }
         }
     }
     pub fn artwork(&mut self, x: i32, y: i32, s: i32, data: Option<&Arc<[u8]>>) -> bool {
@@ -241,33 +263,6 @@ impl<'a> Canvas<'a> {
         if self.artwork(x, y, s, data) {
             return;
         }
-        // Original, procedural sleeve for the disconnected state.
-        self.fill(Rect(x, y, s, s), 0xbdf570);
-        self.circle(x + s * 64 / 100, y + s * 36 / 100, s * 24 / 100, 0xeeffc3);
-        for i in 0..s {
-            let t = i as f64 / s as f64;
-            for (k, color) in [0x7cb46b, 0x497969, 0x28484c, 0x182939]
-                .into_iter()
-                .enumerate()
-            {
-                let f = k as f64;
-                let v = 0.47
-                    + f * 0.12
-                    + 0.13 * (t * 5.0 + f * 1.4).sin()
-                    + 0.04 * (t * 12.0 + f).cos();
-                let height = ((1.0 - v) * s as f64) as i32;
-                self.fill(Rect(x + i, y + s - height, 1, height), color)
-            }
-        }
-        if s > 100 {
-            self.text(
-                Rect(x + 13, y + 9, s - 22, 22),
-                "S P O T I R U S T",
-                11,
-                800,
-                0x19302b,
-            );
-            self.logo(x + 14, y + s - 23)
-        }
+        self.logo(x, y, s);
     }
 }

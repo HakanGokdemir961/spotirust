@@ -286,7 +286,8 @@ impl Session {
                         self.refresh = Some(now)
                     }
                 }
-                Update::Playback(mut player, active) => {
+                Update::Playback(player, active) => {
+                    let mut player = player.map(|p| *p);
                     self.change(if active { Mode::Active } else { Mode::Ready }, tx);
                     if !active {
                         player = None

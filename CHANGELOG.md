@@ -1,5 +1,16 @@
 # Sürüm notları
 
+## v0.3.2
+
+### Yeni Spotirust logosu
+
+- Yeni yeşil dişli logosu Windows dosya simgesinde, görev çubuğunda, pencere başlığında ve uygulamanın içinde görünür.
+- Albüm kapağı olmadığında oynatıcı yeni logoyu gösterir. Windows dosya özelliklerinde artık sürüm numarası da yer alır.
+
+### Windows x64 kurulumu
+
+Önceki sürümü kapatıp aşağıdaki **spotirust.exe** dosyasını indir ve çalıştır. Logo uygulamanın içine gömülüdür.
+
 ## v0.3.1
 
 ### Son dinlediğin listeler

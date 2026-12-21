@@ -119,9 +119,16 @@ impl App {
     fn sidebar(&mut self, c: &mut Canvas, h: i32) {
         let bottom = h - 106;
         c.round(Rect(8, 8, SIDE - 8, bottom - 8), 10, 0x101112);
-        let home = Rect(22, 18, 132, 38);
+        let home = Rect(18, 18, 150, 38);
         let hot = self.target(home, Action::Go(View::Home));
-        c.text(home, "Kitaplığın", 19, 750, if hot { GREEN } else { INK });
+        c.logo(18, 21, 32);
+        c.text(
+            Rect(57, 18, 110, 38),
+            "Kitaplığın",
+            19,
+            750,
+            if hot { GREEN } else { INK },
+        );
         for (x, icon, view) in [
             (174, "\u{e77b}", View::Account),
             (216, "\u{e740}", View::Lists),
@@ -723,7 +730,7 @@ impl App {
             }
         } else {
             let paired = mode.paired();
-            c.logo(tx, 132);
+            c.logo(tx, 116, 32);
             c.text(
                 Rect(tx + 44, 108, tw - 48, 45),
                 mode.label(),
