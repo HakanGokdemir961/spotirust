@@ -8,6 +8,7 @@ pub const ON_TEXT: u32 = 0x1000001;
 pub enum MiniTheme {
     Classic,
     Dolphins,
+    Spider,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme(pub [u32; 4], pub MiniTheme);
@@ -50,6 +51,7 @@ impl Theme {
         match (parts.next(), parts.next()) {
             (None, None) => Some(Self(colors, MiniTheme::Classic)),
             (Some("dolphins"), None) => Some(Self(colors, MiniTheme::Dolphins)),
+            (Some("spider"), None) => Some(Self(colors, MiniTheme::Spider)),
             _ => None,
         }
     }
@@ -69,9 +71,11 @@ impl Theme {
         let path = Self::path().ok_or(io::ErrorKind::NotFound)?;
         fs::create_dir_all(path.parent().unwrap())?;
         let mut data = self.0.map(|c| format!("{c:06X}")).join(" ");
-        if self.1 == MiniTheme::Dolphins {
-            data.push_str(" dolphins");
-        }
+        data.push_str(match self.1 {
+            MiniTheme::Classic => "",
+            MiniTheme::Dolphins => " dolphins",
+            MiniTheme::Spider => " spider",
+        });
         fs::write(path, data)
     }
     pub fn color(self, c: u32) -> u32 {
@@ -107,6 +111,12 @@ impl Theme {
 fn four_independent_colors() {
     let t = Theme::parse("000001 334455 AABBCC FF0088").unwrap();
     assert_eq!(t.1, MiniTheme::Classic);
+    assert_eq!(
+        Theme::parse("000001 334455 AABBCC FF0088 spider")
+            .unwrap()
+            .1,
+        MiniTheme::Spider
+    );
     assert_eq!(
         Theme::parse("000001 334455 AABBCC FF0088 dolphins")
             .unwrap()

@@ -874,25 +874,70 @@ impl App {
     }
     fn settings(&mut self, c: &mut Canvas, w: i32) {
         let width = w - X - 32;
-        c.text(
-            Rect(X, 85, width - 242, 32),
-            "Mini ekran teması",
-            19,
-            700,
-            INK,
-        );
-        for (offset, label, mode) in [
-            (232, "Klasik", MiniTheme::Classic),
-            (112, "Yunuslar", MiniTheme::Dolphins),
+        for (offset, size, label, tab) in [
+            (0, 112, "Renkler", SettingsTab::Colors),
+            (120, 204, "Mini oynatıcı temaları", SettingsTab::MiniThemes),
         ] {
             self.button(
                 c,
-                Rect(X + width - offset, 84, 112, 34),
+                Rect(X + offset, 78, size, 36),
                 label,
-                self.theme.1 == mode,
-                Action::MiniTheme(mode),
+                self.settings_tab == tab,
+                Action::SettingsTab(tab),
             );
         }
+        match self.settings_tab {
+            SettingsTab::Colors => self.color_settings(c, width),
+            SettingsTab::MiniThemes => self.mini_theme_settings(c, width),
+        }
+    }
+
+    fn mini_theme_settings(&mut self, c: &mut Canvas, width: i32) {
+        for (i, (mode, name, detail)) in [
+            (
+                MiniTheme::Classic,
+                "Klasik",
+                "Işıklı kadran ve canlı ekolayzır",
+            ),
+            (
+                MiniTheme::Dolphins,
+                "Yunuslar",
+                "Hareketli ekran ve plak kontrolü",
+            ),
+            (
+                MiniTheme::Spider,
+                "Örümcek",
+                "Piksel animasyonu ve gece manzarası",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let y = 129 + i as i32 * 88;
+            let row = Rect(X, y, width, 80);
+            let hot = self.target(row, Action::MiniTheme(mode));
+            let selected = self.theme.1 == mode;
+            c.round(row, 12, if hot { HOVER } else { PANEL });
+            radio::theme_preview(c, X + 12, y + 12, mode);
+            c.text(Rect(X + 156, y + 11, width - 245, 29), name, 18, 700, INK);
+            c.text(Rect(X + 156, y + 41, width - 245, 24), detail, 14, 400, DIM);
+            let cx = X + width - 38;
+            c.circle(cx, y + 40, 11, if selected || hot { GREEN } else { DIM });
+            c.circle(cx, y + 40, 9, if hot { HOVER } else { PANEL });
+            if selected {
+                c.circle(cx, y + 40, 6, GREEN);
+            }
+        }
+        c.text(
+            Rect(X, 398, width, 37),
+            "Seçtiğin tema otomatik kaydedilir.",
+            14,
+            400,
+            DIM,
+        );
+    }
+
+    fn color_settings(&mut self, c: &mut Canvas, width: i32) {
         for (i, (label, detail, color)) in [
             ("Arka plan", "Ana pencere ve paneller", BG),
             ("Vurgu rengi", "Düğmeler, simgeler ve çubuklar", GREEN),
@@ -935,9 +980,9 @@ impl App {
             DIM,
         );
         let reset = Rect(X + width - 180, 398, 180, 37);
-        let hot = self.target(reset, Action::ResetTheme);
+        let hot = self.target(reset, Action::ResetColors);
         c.round(reset, 18, if hot { 0xdddddd } else { 0xeeeeee });
-        c.center(reset, "Varsayılana dön", 14, 600, 0x151515);
+        c.center(reset, "Renkleri sıfırla", 14, 600, 0x151515);
     }
 
     fn account(&mut self, c: &mut Canvas, w: i32) {

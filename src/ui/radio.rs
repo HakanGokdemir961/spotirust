@@ -1,10 +1,46 @@
 mod display;
+mod spider;
 use super::layout::clock;
 use super::*;
 pub(super) const ICE: u32 = 0xb9faff;
 use crate::theme::BLUE;
 pub(super) const FAINT: u32 = 0x5294ad;
 pub(super) const AMBER: u32 = 0xffb44c;
+
+pub(super) fn theme_preview(c: &mut Canvas, x: i32, y: i32, mode: MiniTheme) {
+    c.round(Rect(x, y, 128, 56), 7, 0x080b10);
+    match mode {
+        MiniTheme::Classic => {
+            for (radius, color) in [(20, 0x165571), (18, BLUE), (16, 0x152033), (12, 0x303843)] {
+                c.circle(x + 26, y + 28, radius, color);
+            }
+            c.icon(Rect(x + 14, y + 16, 24, 24), "\u{e768}", 13, ICE);
+            let levels = std::array::from_fn(|i| 0.42 + 0.21 * (i as f32 * 0.66).sin());
+            spectrum(c, Rect(x + 52, y + 2, 72, 52), &levels);
+        }
+        MiniTheme::Dolphins => {
+            c.dolphins(Rect(x + 4, y + 7, 120, 30), 500);
+            for i in 0..6 {
+                c.fill(Rect(x + 8 + i * 19, y + 43, 15, 4), BLUE);
+            }
+        }
+        MiniTheme::Spider => {
+            c.fill(Rect(x + 4, y + 3, 120, 50), 0x1b2131);
+            for dx in [6, 119] {
+                c.fill(Rect(x + dx, y + 3, 3, 50), 0x93cbea);
+            }
+            c.fill(Rect(x + 63, y + 3, 2, 12), 0xeef8ff);
+            spider::sprite(c, x + 64, y + 13, 0., 1);
+            for (i, h) in [9, 14, 7, 12, 5, 7, 5, 6, 9, 13, 8, 16]
+                .into_iter()
+                .enumerate()
+            {
+                c.fill(Rect(x + 11 + 9 * i as i32, y + 53 - h, 8, h), 0x090e1a);
+                c.fill(Rect(x + 13 + 9 * i as i32, y + 55 - h, 2, 2), ICE);
+            }
+        }
+    }
+}
 
 fn metal(c: &Canvas, Rect(x, y, w, h): Rect, top: i32, bottom: i32) {
     for i in 0..h {
@@ -49,8 +85,12 @@ impl App {
         } else {
             Action::Send(Command::Toggle)
         };
-        if self.theme.1 == MiniTheme::Dolphins {
-            return self.dolphin_radio(c, &p, self.jog.preview(&p, pos), toggle);
+        match self.theme.1 {
+            MiniTheme::Spider => return self.spider_radio(c, &p, pos, toggle),
+            MiniTheme::Dolphins => {
+                return self.dolphin_radio(c, &p, self.jog.preview(&p, pos), toggle)
+            }
+            MiniTheme::Classic => {}
         }
         let cy = 66;
         let cx = 67;

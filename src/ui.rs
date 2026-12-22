@@ -20,6 +20,11 @@ mod volume;
 use crate::theme::{MiniTheme, Theme};
 use soloist::{Event, Mode, Port, Request};
 use windows_sys::Win32::UI::Controls::{EM_SETLIMITTEXT, EM_SETPASSWORDCHAR, EM_SETSEL};
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SettingsTab {
+    Colors,
+    MiniThemes,
+}
 #[derive(Clone, Debug)]
 enum Action {
     ToggleQueue,
@@ -30,7 +35,8 @@ enum Action {
     AddTrack,
     PickColor(usize),
     MiniTheme(MiniTheme),
-    ResetTheme,
+    SettingsTab(SettingsTab),
+    ResetColors,
     Go(View),
     Send(Command),
     Open(String),
@@ -243,6 +249,7 @@ struct App {
     client_id: String,
     client_setup: bool,
     theme: Theme,
+    settings_tab: SettingsTab,
     picker: Option<usize>,
 }
 impl App {
@@ -318,6 +325,7 @@ impl App {
             client_id: crate::vault::configured_client(),
             client_setup: false,
             theme: Theme::load(),
+            settings_tab: SettingsTab::Colors,
             picker: None,
         }
     }
@@ -1412,7 +1420,8 @@ impl App {
             }
             Action::PickColor(i) => self.picker = Some(i),
             Action::MiniTheme(mode) => self.apply_theme(Theme(self.theme.0, mode)),
-            Action::ResetTheme => self.apply_theme(Theme::default()),
+            Action::SettingsTab(tab) => self.settings_tab = tab,
+            Action::ResetColors => self.apply_theme(Theme(Theme::default().0, self.theme.1)),
             Action::ToggleHistory => {
                 self.show_tracks = !self.show_tracks;
                 self.scroll = 0;
@@ -2881,12 +2890,38 @@ mod tests {
                 assert_eq!(GetPixel(dc, 320, y), rgb(color));
             }
             assert_eq!(GetPixel(dc, 275, 80), rgb(custom.0[0]));
-            app.click((789, 101));
+            assert!(!app
+                .targets
+                .iter()
+                .any(|(_, a)| matches!(a, Action::MiniTheme(_))));
+            app.click((497, 96));
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            assert!(!app
+                .targets
+                .iter()
+                .any(|(_, a)| matches!(a, Action::PickColor(_) | Action::ResetColors)));
+            app.click((789, 345));
+            assert_eq!(app.theme, Theme(custom.0, MiniTheme::Spider));
+            app.click((675, 257));
             assert_eq!(app.theme, Theme(custom.0, MiniTheme::Dolphins));
-            app.click((670, 101));
+            app.click((562, 169));
             assert_eq!(app.theme, custom);
+            app.click((789, 345));
+            app.click((344, 96));
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
             app.click((770, 414));
-            assert_eq!(app.theme, Theme::default());
+            assert_eq!(app.theme, Theme(Theme::default().0, MiniTheme::Spider));
+            app.apply_theme(Theme::default());
+            app.click((497, 96));
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            if let Some(path) = std::env::var_os("SPOTIRUST_THEMES_BGRA") {
+                GdiFlush();
+                std::fs::write(
+                    path,
+                    std::slice::from_raw_parts(pixels.cast::<u8>(), 1044 * 697 * 4),
+                )
+                .unwrap();
+            }
             app.click((191, 37));
             assert_eq!(app.view, View::Account);
             Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
@@ -3337,6 +3372,32 @@ mod tests {
             };
             assert_ne!(frame(0., true), frame(0.9, true));
             assert_eq!(frame(0., true), frame(0.9, false));
+            app.act(Action::MiniTheme(MiniTheme::Spider));
+            app.player.as_mut().unwrap().playing = true;
+            app.updated = Instant::now();
+            app.meter.levels = std::array::from_fn(|i| 0.45 + 0.3 * (i as f32 * 0.7).sin());
+            Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
+            assert!(matches!(
+                app.hit((285, 131)),
+                Some((_, Action::Send(Command::Toggle)))
+            ));
+            assert!(matches!(app.hit((320, 92)), Some((_, Action::Seek))));
+            assert!(matches!(app.hit((485, 123)), Some((_, Action::Volume))));
+            assert!(matches!(
+                app.hit((485, 142)),
+                Some((_, Action::Transparency))
+            ));
+            assert!(matches!(app.hit((566, 131)), Some((_, Action::Mini))));
+            assert!(app.hit((55, 30)).is_none());
+            if let Some(path) = std::env::var_os("SPOTIRUST_SPIDER_BGRA") {
+                GdiFlush();
+                std::fs::write(
+                    path,
+                    std::slice::from_raw_parts(pixels.cast::<u8>(), 1044 * 697 * 4),
+                )
+                .unwrap();
+            }
+            app.player.as_mut().unwrap().playing = false;
             app.act(Action::MiniTheme(MiniTheme::Dolphins));
             let mut dolphin_frame = |ms| {
                 app.player.as_mut().unwrap().position = ms;
@@ -3410,6 +3471,21 @@ mod tests {
                 });
                 assert_eq!(GetPixel(dc, w - 1, 0), rgb(0x78818c));
                 assert!(matches!(app.hit((300, 98)), Some((_, Action::Seek))));
+                app.act(Action::MiniTheme(MiniTheme::Spider));
+                Canvas::paint(dc, w, h, &mut res, |c| {
+                    c.scale = scale;
+                    app.layout(c, MINI.0, MINI.1)
+                });
+                for (x, action) in [
+                    (242, Command::Previous),
+                    (285, Command::Toggle),
+                    (330, Command::Next),
+                ] {
+                    let point = (scale.logical(scale.px(x)), scale.logical(scale.px(130)));
+                    assert!(
+                        matches!(app.hit(point),Some((_,Action::Send(cmd))) if std::mem::discriminant(&cmd)==std::mem::discriminant(&action))
+                    );
+                }
                 app.act(Action::MiniTheme(MiniTheme::Dolphins));
                 SelectObject(dc, bmp);
                 DeleteObject(scaled);

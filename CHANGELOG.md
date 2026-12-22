@@ -1,5 +1,17 @@
 # Sürüm notları
 
+## v0.4.3
+
+### Örümcek teması
+
+- **Ayarlar → Mini oynatıcı temaları → Örümcek** yolundan yeni temayı seçebilirsin. Piksel karakter gece şehrinin üzerinde sallanır ve müziği duraklattığında durur.
+- Mini ekranda kayan şarkı adını, sıradaki parçayı ve canlı ekolayzırı görebilirsin.
+
+### Ayarlar
+
+- **Renkler** ve **Mini oynatıcı temaları** artık ayrı sekmelerde. Klasik, Yunuslar ve Örümcek temalarını seçmeden önce önizlemelerini görebilirsin.
+- **Renkleri sıfırla** düğmesi dört rengi varsayılan değerlerine döndürür. Seçtiğin mini oynatıcı teması korunur.
+
 ## v0.4.2
 
 ### Çalma listelerinden şarkı kaldırma

@@ -49,6 +49,11 @@ impl Canvas<'_> {
             ..Default::default()
         };
         unsafe {
+            let saved = if w < WIDTH { SaveDC(self.dc) } else { 0 };
+            if saved != 0 {
+                SetStretchBltMode(self.dc, HALFTONE);
+                SetBrushOrgEx(self.dc, 0, 0, null_mut());
+            }
             StretchDIBits(
                 self.dc,
                 x,
@@ -64,6 +69,9 @@ impl Canvas<'_> {
                 DIB_RGB_COLORS,
                 SRCCOPY,
             );
+            if saved != 0 {
+                RestoreDC(self.dc, saved);
+            }
         }
     }
 }

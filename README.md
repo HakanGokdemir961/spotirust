@@ -44,11 +44,13 @@ Sol üstteki **Ana sayfa** düğmesi son dinlediğin sanatçıları, şarkılar�
 
 Arama sonuçlarında ve kitaplığında fare tekerleğiyle aşağı kaydırdıkça yeni sonuçlar listenin sonuna eklenir. Ses çubuğundaki noktayı sürükleyebilir veya çubuğun üzerinde fare tekerleğini kullanabilirsin. Soloist veya Spotify Connect etkinken Spotirust, Windows’ta kullanılabilen oynat/duraklat, durdur, önceki ve sonraki medya tuşlarını arka planda da dinler. Ses tuşları sistem sesini yönetir.
 
-Mini oynatıcıyı taşımak için ekranın düğme ve kaydırıcı olmayan bir yerinden tutup sürükle. Ana pencereye dönmek için Klasik temada sağ alttaki genişletme tuşuna, Yunuslar temasında **DISP** tuşuna bas.
+Mini oynatıcıyı taşımak için ekranın düğme ve kaydırıcı olmayan bir yerinden tutup sürükle. Ana pencereye dönmek için Klasik ve Örümcek temalarında sağ alttaki genişletme tuşuna, Yunuslar temasında **DISP** tuşuna bas.
+
+**Ayarlar → Mini oynatıcı temaları → Örümcek** seçeneğinde piksel figürü gece şehrinin üzerinde sallanır. Şarkıyı duraklattığında animasyon da durur. Sağdaki ekolayzır müziğin frekanslarını gösterir.
 
 Mini oynatıcıdaki hoparlör simgeli çubuk sesi, hemen altındaki dama desenli çubuk şeffaflığı ayarlar. Alt çubuğu sağa sürükledikçe pencere %80’e kadar şeffaflaşır. Çubuğun üzerinde fare tekerleğini de kullanabilirsin. Şeffaflık ana pencereye uygulanmaz.
 
-**Ayarlar → Mini ekran teması → Yunuslar** seçeneğiyle mini oynatıcıyı oto teybi görünümüne alabilirsin. Soldaki düğmenin halkasını tuttuğunda müzik duraklar. Saat yönünde çevirerek ileri, ters yönde çevirerek geri sarabilirsin. Tam tur 12 saniyedir. Halkayı bıraktığında müzik seçtiğin yerden devam eder. Önceden duraklatılmış bir parça duraklatılmış kalır. Merkeze tıklayarak oynatmayı duraklatabilir veya sürdürebilirsin. Plak efekti bilgisayarın varsayılan ses çıkışında üretilir.
+**Ayarlar → Mini oynatıcı temaları → Yunuslar** seçeneğiyle mini oynatıcıyı oto teybi görünümüne alabilirsin. Soldaki düğmenin halkasını tuttuğunda müzik duraklar. Saat yönünde çevirerek ileri, ters yönde çevirerek geri sarabilirsin. Tam tur 12 saniyedir. Halkayı bıraktığında müzik seçtiğin yerden devam eder. Önceden duraklatılmış bir parça duraklatılmış kalır. Merkeze tıklayarak oynatmayı duraklatabilir veya sürdürebilirsin. Plak efekti bilgisayarın varsayılan ses çıkışında üretilir.
 
 **Karıştır** geçerli sırayı karıştırır. **Tekrar** düğmesi sırasıyla listeyi tekrarla, parçayı tekrarla ve kapalı seçeneklerine geçer. Yerel modda bu komutların çalışması Spotify masaüstü oturumunun Windows’a sunduğu denetimlere bağlıdır.
 
@@ -105,7 +107,7 @@ Bu özellik Spotify Web API bağlantısı gerektirir. Ekleme izni eksikse **+** 
 
 ## Tema renkleri
 
-Kitaplığın sağ üstündeki dişli simgesinden **Ayarlar** bölümünü aç. Arka plan, vurgu, yazı ve mini oynatıcı renklerini ayrı ayrı seçebilirsin. Bir satıra tıkla, Windows renk seçicisinde rengi belirle ve **Tamam** düğmesine bas. Seçimlerin bu bilgisayarda `%LOCALAPPDATA%\Spotirust\theme.txt` dosyasına kaydedilir. **Varsayılana dön** dört rengi birlikte sıfırlar.
+Kitaplığın sağ üstündeki dişli simgesinden **Ayarlar → Renkler** bölümünü aç. Arka plan, vurgu, yazı ve mini oynatıcı renklerini ayrı ayrı seçebilirsin. Bir satıra tıkla, Windows renk seçicisinde rengi belirle ve **Tamam** düğmesine bas. Seçimlerin bu bilgisayarda `%LOCALAPPDATA%\Spotirust\theme.txt` dosyasına kaydedilir. **Renkleri sıfırla** dört rengi birlikte sıfırlar. Mini oynatıcı teması aynı kalır.
 
 ## Kısayollar
 
