@@ -148,6 +148,8 @@ enum View {
     Playlist(Item),
     Account,
     Settings,
+    Editor(Option<String>),
+    Downloads,
     Soloist,
 }
 #[derive(Clone, Debug)]
@@ -162,6 +164,8 @@ struct SaveTrack {
 }
 #[derive(Clone, Debug)]
 enum Command {
+    ReadPlaylist(String),
+    WritePlaylist(PlaylistDraft),
     Enqueue(String),
     Queue,
     Renew(Option<SaveTrack>),
@@ -189,7 +193,16 @@ enum Command {
     Login(String),
     Logout,
 }
+#[derive(Clone, Debug, Default)]
+struct PlaylistDraft {
+    id: Option<String>,
+    title: String,
+    description: String,
+    cover: Option<Arc<[u8]>>,
+}
 enum Reply {
+    PlaylistRead(PlaylistDraft, String),
+    PlaylistWritten(Item, bool),
     Queued,
     Queue(Vec<Item>),
     AccessDenied { registration: bool },

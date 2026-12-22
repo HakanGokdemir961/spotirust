@@ -1,6 +1,6 @@
 [package]
 name = "spotirust"
-version = "0.4.3"
+version = "0.5.0"
 edition = "2021"
 publish = false
 description = "Native Rust controller and library browser for Spotify on Windows"
@@ -10,7 +10,7 @@ repository = "https://github.com/HakanGokdemir961/spotirust"
 windows-core = "0.62.2"
 windows = { version = "0.62.2", features = [
     "Win32_Media_Audio", "Win32_System_Com_StructuredStorage", "Win32_System_Variant",
-    "Networking_Sockets", "Win32_System_WinRT", "Data_Json", "Foundation", "Media_Control", "Security_Cryptography_Core",
+    "Networking_Sockets", "Win32_System_WinRT", "Data_Json", "Foundation", "Media_Control", "Media_Playback", "Security_Cryptography_Core",
     "Storage_Streams", "Web_Http_Filters", "Web_Http_Headers"
 ] }
 windows-sys = { version = "0.61.2", features = [

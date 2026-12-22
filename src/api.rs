@@ -110,16 +110,20 @@ fn cover_url(url: &str) -> bool {
             .iter()
             .any(|suffix| host.ends_with(suffix))
 }
-fn image_url(row: &Json, target: u32) -> String {
+fn image_url(row: &Json) -> String {
     let Ok(images) = row.GetNamedArray(&"images".into()) else {
         return String::new();
     };
     (0..images.Size().unwrap_or_default())
-        .filter_map(|i| images.GetObjectAt(i).ok())
-        .map(|img| (number(&img, "width"), string(&img, "url")))
-        .filter(|(_, url)| cover_url(url))
-        .min_by_key(|(width, _)| (*width < target, width.abs_diff(target)))
-        .map(|(_, url)| url)
+        .filter_map(|i| images.GetObjectAt(i).ok().map(|img| (i, img)))
+        .filter(|(_, img)| cover_url(&string(img, "url")))
+        .max_by_key(|(i, img)| {
+            (
+                number(img, "width").max(number(img, "height")),
+                std::cmp::Reverse(*i),
+            )
+        })
+        .map(|(_, img)| string(&img, "url"))
         .unwrap_or_default()
 }
 fn credits(obj: &Json) -> Vec<(String, String)> {
@@ -146,10 +150,7 @@ fn track(obj: &Json) -> Option<Item> {
     }
     let artists = credits(obj);
     let album = obj.GetNamedObject(&"album".into()).ok();
-    let art = album
-        .as_ref()
-        .map(|a| image_url(a, 300))
-        .unwrap_or_default();
+    let art = album.as_ref().map(image_url).unwrap_or_default();
     Some(Item {
         title: string(obj, "name"),
         artist: names(&artists),
@@ -172,7 +173,7 @@ fn playlist(row: &Json) -> Option<Item> {
             .GetNamedObject(&"owner".into())
             .map(|o| string(&o, "display_name"))
             .unwrap_or_default(),
-        art: image_url(row, 220),
+        art: image_url(row),
         uri: id,
         ..Default::default()
     })
@@ -226,7 +227,7 @@ fn catalog(row: &Json, kind: Kind) -> Option<Item> {
                 } else {
                     String::new()
                 },
-                art: image_url(row, 160),
+                art: image_url(row),
                 artists,
                 ..Default::default()
             })
@@ -297,7 +298,7 @@ fn page(obj: &Json, view: &View) -> Result<Page> {
                 }
                 if matches!(view, View::Playlist(_)) {
                     if let Ok(album) = inner.GetNamedObject(&"album".into()) {
-                        song.art = image_url(&album, 42);
+                        song.art = image_url(&album);
                     }
                 }
                 items.push(song)
@@ -403,6 +404,8 @@ impl Web {
         if let Some(data) = body {
             let mime = if url == TOKEN {
                 "application/x-www-form-urlencoded"
+            } else if url.ends_with("/images") {
+                "image/jpeg"
             } else {
                 "application/json"
             };
@@ -538,7 +541,7 @@ impl Web {
         let mut photo = String::new();
         if let Ok(Some(profile)) = self.request("GET", &format!("{API}/me"), None) {
             self.user_id = string(&profile, "id");
-            photo = image_url(&profile, 180);
+            photo = image_url(&profile);
             let name = ["display_name", "account_id", "id"]
                 .iter()
                 .map(|k| string(&profile, k))
@@ -872,14 +875,14 @@ impl Web {
                     };
                     if let Some(mut item) = track(&row) {
                         if let Ok(album) = row.GetNamedObject(&"album".into()) {
-                            item.art = image_url(&album, 42);
+                            item.art = image_url(&album);
                         }
                         items.push(item);
                     } else if !string(&row, "name").is_empty() {
                         items.push(Item {
                             title: string(&row, "name"),
                             uri: string(&row, "uri"),
-                            art: image_url(&row, 42),
+                            art: image_url(&row),
                             ..Default::default()
                         });
                     }
@@ -962,6 +965,88 @@ impl Web {
                     .and_then(|row| track(&row))
                     .ok_or_else(|| fail("Şarkı bilgileri alınamadı."))?;
                 return Ok(Reply::TrackInfo(song));
+            }
+            Command::ReadPlaylist(id) => {
+                if !valid_id(id) {
+                    return Err(fail("Geçersiz liste."));
+                }
+                let row = self
+                    .api(
+                        "GET",
+                        &format!("/playlists/{id}?fields=id,name,description,owner,images"),
+                        None,
+                    )?
+                    .ok_or_else(|| fail("Liste bulunamadı."))?;
+                let item = playlist(&row)
+                    .filter(|i| i.uri == *id)
+                    .ok_or_else(|| fail("Liste okunamadı."))?;
+                return Ok(Reply::PlaylistRead(
+                    crate::PlaylistDraft {
+                        id: Some(id.clone()),
+                        title: item.title,
+                        description: string(&row, "description"),
+                        cover: None,
+                    },
+                    item.art,
+                ));
+            }
+            Command::WritePlaylist(d) => {
+                if d.title.trim().is_empty()
+                    || d.id.as_ref().is_some_and(|s| !valid_id(s))
+                    || d.cover.as_ref().is_some_and(|b| b.len() > 192 * 1024)
+                {
+                    return Err(fail("Liste adını ve kapağını kontrol et."));
+                }
+                if (d.cover.is_some() && self.missing("ugc-image-upload"))
+                    || self.missing("playlist-modify-private")
+                    || self.missing("playlist-modify-public")
+                {
+                    return Ok(Reply::NeedPermission);
+                }
+                let quote = |s: &str| -> Result<String> {
+                    Ok(
+                        windows::Data::Json::JsonValue::CreateStringValue(&s.into())?
+                            .Stringify()?
+                            .to_string(),
+                    )
+                };
+                let body = format!(
+                    r#"{{"name":{},"description":{}{}}}"#,
+                    quote(d.title.trim())?,
+                    quote(&d.description)?,
+                    if d.id.is_none() {
+                        r#","public":false"#
+                    } else {
+                        ""
+                    }
+                );
+                let mut item = if let Some(id) = &d.id {
+                    self.api("PUT", &format!("/playlists/{id}"), Some(&body))?;
+                    Item {
+                        uri: id.clone(),
+                        ..Default::default()
+                    }
+                } else {
+                    self.api("POST", "/me/playlists", Some(&body))?
+                        .and_then(|r| playlist(&r))
+                        .ok_or_else(|| fail("Liste kimliği alınamadı. Kitaplığı kontrol et."))?
+                };
+                item.title = d.title.trim().to_string();
+                let mut ok = true;
+                if let Some(bytes) = &d.cover {
+                    let data = CryptographicBuffer::EncodeToBase64String(
+                        &CryptographicBuffer::CreateFromByteArray(bytes)?,
+                    )?
+                    .to_string();
+                    ok = self
+                        .api(
+                            "PUT",
+                            &format!("/playlists/{}/images", item.uri),
+                            Some(&data),
+                        )
+                        .is_ok();
+                }
+                return Ok(Reply::PlaylistWritten(item, ok));
             }
             Command::PlaylistInfo(id) if valid_id(id) => {
                 let item = self
@@ -1199,7 +1284,7 @@ mod tests {
         assert_eq!(recent_ids(&data), ["two", "one"]);
         let songs=Json::Parse(&r#"{"items":[{"item":{"id":"abc","type":"track","artists":[],"album":{"images":[{"width":640,"url":"https://i.scdn.co/image/large"},{"width":64,"url":"https://i.scdn.co/image/small"}]}}}]}"#.into()).unwrap();
         let tracks = page(&songs, &View::Playlist(Item::default())).unwrap();
-        assert_eq!(tracks.items[0].art, "https://i.scdn.co/image/small");
+        assert_eq!(tracks.items[0].art, "https://i.scdn.co/image/large");
     }
     #[test]
     fn play_playlist_context() {
@@ -1221,7 +1306,7 @@ mod tests {
             {"id":"d","images":[{"url":"https://image-cdn-ak.spotifycdn.com/image/custom","width":null}]}
         ]}"#.into()).unwrap();
         let p = page(&data, &View::Lists).unwrap();
-        assert_eq!(p.items[0].art, "https://mosaic.scdn.co/300/abc");
+        assert_eq!(p.items[0].art, "https://i.scdn.co/image/big");
         assert!(p.items[1].art.is_empty() && p.items[2].art.is_empty());
         assert!(p.items[3].art.ends_with("/custom"));
         assert!(!cover_url("https://i.scdn.co.example.org/image/a"));
@@ -1513,6 +1598,55 @@ mod session_tests {
         web.handle(&cmd, &AtomicBool::new(false)).unwrap()
     }
 
+    #[test]
+    fn create_edit_cover_and_permissions() {
+        let mut web = Web {
+            expires: Some(Instant::now() + Duration::from_secs(600)),
+            ..Default::default()
+        };
+        let mut d = crate::PlaylistDraft {
+            title: "Kıyı \"23\"".into(),
+            description: "Gece\nYolu".into(),
+            cover: Some(Arc::from([255, 216, 255])),
+            id: None,
+        };
+        web.granted = Some("playlist-modify-public playlist-modify-private".into());
+        assert!(matches!(
+            run(&mut web, Command::WritePlaylist(d.clone())),
+            Reply::NeedPermission
+        ));
+        assert!(web.writes.is_empty());
+        web.granted = None;
+        web.responses.push_back((201, r#"{"id":"new1"}"#.into()));
+        web.responses.push_back((403, String::new()));
+        assert!(
+            matches!(run(&mut web,Command::WritePlaylist(d.clone())),Reply::PlaylistWritten(i,false) if i.uri=="new1")
+        );
+        let body = Json::Parse(&web.writes[0].2.clone().into()).unwrap();
+        assert_eq!(string(&body, "name"), d.title);
+        assert_eq!(string(&body, "description"), d.description);
+        assert!(!body.GetNamedBoolean(&"public".into()).unwrap());
+        assert_eq!(web.writes[0].0, "POST");
+        assert!(web.writes[0].1.ends_with("/me/playlists"));
+        assert!(web.writes[1].1.ends_with("/playlists/new1/images"));
+        assert_eq!(web.writes[1].2, "/9j/");
+        d.id = Some("new1".into());
+        web.responses
+            .extend([(200, String::new()), (202, String::new())]);
+        assert!(matches!(
+            run(&mut web, Command::WritePlaylist(d)),
+            Reply::PlaylistWritten(_, true)
+        ));
+        assert_eq!(web.writes[2].0, "PUT");
+        assert!(!web.writes[2].2.contains("public"));
+        web.responses.push_back((
+            200,
+            r#"{"id":"new1","name":"Yeni","description":"Örnek"}"#.into(),
+        ));
+        assert!(
+            matches!(run(&mut web,Command::ReadPlaylist("new1".into())),Reply::PlaylistRead(d,_) if d.description=="Örnek" && d.title=="Yeni")
+        );
+    }
     #[test]
     fn session_record_validates_fields() {
         let session = fixture();

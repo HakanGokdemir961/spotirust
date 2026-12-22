@@ -6,6 +6,16 @@ pub(super) const X: i32 = SIDE + 24;
 pub(super) fn clock(ms: u32) -> String {
     format!("{}:{:02}", ms / 60_000, ms / 1000 % 60)
 }
+pub(super) fn search_rect(w: i32, view: &View) -> Rect {
+    let left = X + if matches!(view, View::Playlist(_) | View::Artist(_) | View::Album(_)) {
+        50
+    } else {
+        0
+    };
+    let right = w - if *view == View::Lists { 358 } else { 176 };
+    let width = (right - left).min(460);
+    Rect(((w - width) / 2).clamp(left, right - width), 22, width, 44)
+}
 fn go_search() -> Action {
     Action::Go(View::Search(String::new(), Kind::All))
 }
@@ -17,7 +27,14 @@ impl App {
         self.targets.push((r, action));
         r.contains(self.mouse)
     }
-    fn button(&mut self, c: &mut Canvas, r: Rect, label: &str, primary: bool, action: Action) {
+    pub(super) fn button(
+        &mut self,
+        c: &mut Canvas,
+        r: Rect,
+        label: &str,
+        primary: bool,
+        action: Action,
+    ) {
         let hot = self.target(r, action);
         c.round(
             r,
@@ -33,25 +50,18 @@ impl App {
     }
     pub(super) fn layout(&mut self, c: &mut Canvas, w: i32, h: i32) {
         self.targets.clear();
-        c.theme = self.theme;
+        c.theme = if self.mini {
+            self.theme
+        } else {
+            self.theme.main()
+        };
         c.smooth = !self.mini;
         c.fill(Rect(0, 0, w, h), BG);
         if self.mini {
             self.radio(c, w, h);
         } else {
             self.sidebar(c, h);
-            let title = match &self.view {
-                View::Discover => "Ana sayfa",
-                View::Album(_) | View::Artist(_) => "‹   Geri",
-                View::Home => "Şimdi çalıyor",
-                View::Liked => "Beğenilen şarkılar",
-                View::Lists => "Çalma listeleri",
-                View::Soloist => "Soloist",
-                View::Account => "Spotify bağlantısı",
-                View::Settings => "Ayarlar",
-                View::Search(..) => "Ara",
-                View::Playlist(_) => "‹   Çalma listeleri",
-            };
+            radio::header(c, self.theme.2, w);
             let lists = self.connected && self.view == View::Lists;
             if matches!(
                 self.view,
@@ -59,12 +69,8 @@ impl App {
             ) {
                 self.button(
                     c,
-                    Rect(X, 27, 156, 35),
-                    if self.back.is_empty() {
-                        title
-                    } else {
-                        "‹   Geri"
-                    },
+                    Rect(X, 24, 40, 40),
+                    "‹",
                     false,
                     if self.back.is_empty() {
                         Action::Go(View::Lists)
@@ -72,25 +78,23 @@ impl App {
                         Action::Back
                     },
                 );
+            }
+            let r = search_rect(w, &self.view);
+            let active = matches!(self.view, View::Search(..));
+            let hot = !active && self.target(r, go_search());
+            c.round(r, 22, if hot { HOVER } else { INPUT });
+            c.icon(Rect(r.0 + 3, 22, 40, 44), "\u{e721}", 19, INK);
+            if active {
+                let submit = Rect(r.0 + r.2 - 41, 24, 40, 40);
+                self.target(submit, Action::Submit);
+                c.icon(submit, "\u{e72a}", 18, GREEN);
             } else {
                 c.text(
-                    Rect(
-                        X,
-                        22,
-                        w - X
-                            - if lists {
-                                360
-                            } else if self.view == View::Account {
-                                294
-                            } else {
-                                218
-                            },
-                        44,
-                    ),
-                    title,
-                    30,
-                    700,
-                    INK,
+                    Rect(r.0 + 44, 22, r.2 - 56, 44),
+                    "Ne dinlemek istiyorsun?",
+                    16,
+                    500,
+                    DIM,
                 );
             }
             if lists {
@@ -117,6 +121,8 @@ impl App {
                 Action::Mini,
             );
             match self.view {
+                View::Editor(_) => self.edit_page(c, w),
+                View::Downloads => self.download_page(c, w, h),
                 View::Discover => self.discover(c, w, h),
                 View::Home => self.home(c, w, h),
                 View::Soloist => self.soloist(c, w),
@@ -128,7 +134,23 @@ impl App {
             if self.queue.open {
                 self.queue_panel(c, w, h);
             }
-            if let Some((r, Action::Send(Command::Enqueue(_)))) = self.hit(self.mouse) {
+            if let Some((r, Action::Edit(None) | Action::Go(View::Downloads))) =
+                self.hit(self.mouse)
+            {
+                let tip = Rect(r.0 - 20, 142, 154, 30);
+                c.round(tip, 8, HOVER);
+                c.center(
+                    tip,
+                    if r.0 == 52 {
+                        "Yeni çalma listesi"
+                    } else {
+                        "İndirilenler"
+                    },
+                    14,
+                    600,
+                    INK,
+                );
+            } else if let Some((r, Action::Send(Command::Enqueue(_)))) = self.hit(self.mouse) {
                 let tip = Rect(r.0 - 78, r.1 - 32, 116, 30);
                 c.round(tip, 8, HOVER);
                 c.center(tip, "Sıraya ekle", 14, 600, INK);
@@ -226,6 +248,25 @@ impl App {
                 INK
             },
         );
+        for (x, icon, action) in [
+            (52, "\u{e710}", Action::Edit(None)),
+            (84, "\u{e896}", Action::Go(View::Downloads)),
+        ] {
+            let r = Rect(x, 104, 32, 36);
+            if self.target(r, action) {
+                c.circle(x + 16, 122, 16, HOVER);
+            }
+            c.icon(
+                r,
+                icon,
+                17,
+                if x == 84 && self.view == View::Downloads {
+                    GREEN
+                } else {
+                    INK
+                },
+            );
+        }
         let compact = self.shelf.compact;
         let hot = self.target(Rect(116, 104, 134, 36), Action::Compact);
         let color = if hot { INK } else { DIM };
@@ -877,6 +918,7 @@ impl App {
         for (offset, size, label, tab) in [
             (0, 112, "Renkler", SettingsTab::Colors),
             (120, 204, "Mini oynatıcı temaları", SettingsTab::MiniThemes),
+            (332, 190, "Ana oynatıcı temaları", SettingsTab::MainThemes),
         ] {
             self.button(
                 c,
@@ -888,37 +930,58 @@ impl App {
         }
         match self.settings_tab {
             SettingsTab::Colors => self.color_settings(c, width),
-            SettingsTab::MiniThemes => self.mini_theme_settings(c, width),
+            SettingsTab::MainThemes | SettingsTab::MiniThemes => self.mini_theme_settings(c, width),
         }
     }
 
     fn mini_theme_settings(&mut self, c: &mut Canvas, width: i32) {
+        let main = self.settings_tab == SettingsTab::MainThemes;
         for (i, (mode, name, detail)) in [
             (
                 MiniTheme::Classic,
                 "Klasik",
-                "Işıklı kadran ve canlı ekolayzır",
+                if main {
+                    "Sade yüzeyler ve yeşil vurgular"
+                } else {
+                    "Işıklı kadran ve canlı ekolayzır"
+                },
             ),
             (
                 MiniTheme::Dolphins,
                 "Yunuslar",
-                "Hareketli ekran ve plak kontrolü",
+                if main {
+                    "Okyanus dalgaları ve turkuaz ışıklar"
+                } else {
+                    "Hareketli ekran ve plak kontrolü"
+                },
             ),
             (
                 MiniTheme::Spider,
                 "Örümcek",
-                "Piksel animasyonu ve gece manzarası",
+                "Piksel sanatı ve gece manzarası",
+            ),
+            (
+                MiniTheme::Winamp,
+                "Winamp",
+                "Metal tuşlar ve fosforlu ekran",
             ),
         ]
         .into_iter()
         .enumerate()
         {
-            let y = 129 + i as i32 * 88;
-            let row = Rect(X, y, width, 80);
-            let hot = self.target(row, Action::MiniTheme(mode));
-            let selected = self.theme.1 == mode;
+            let y = 129 + i as i32 * 76;
+            let row = Rect(X, y, width, 72);
+            let hot = self.target(
+                row,
+                if main {
+                    Action::MainTheme(mode)
+                } else {
+                    Action::MiniTheme(mode)
+                },
+            );
+            let selected = (if main { self.theme.2 } else { self.theme.1 }) == mode;
             c.round(row, 12, if hot { HOVER } else { PANEL });
-            radio::theme_preview(c, X + 12, y + 12, mode);
+            radio::theme_preview(c, X + 12, y + 8, mode, main);
             c.text(Rect(X + 156, y + 11, width - 245, 29), name, 18, 700, INK);
             c.text(Rect(X + 156, y + 41, width - 245, 24), detail, 14, 400, DIM);
             let cx = X + width - 38;
@@ -929,7 +992,7 @@ impl App {
             }
         }
         c.text(
-            Rect(X, 398, width, 37),
+            Rect(X, 431, width, 28),
             "Seçtiğin tema otomatik kaydedilir.",
             14,
             400,
@@ -1276,21 +1339,6 @@ impl App {
         let search = matches!(self.view, View::Search(..));
         let mut top = 92;
         if search {
-            c.round(Rect(X, 95, width - 148, 46), 12, INPUT);
-            self.button(
-                c,
-                Rect(w - 168, 95, 136, 46),
-                if self.solo.enabled() && !self.connected {
-                    "Bağlantıdan çal"
-                } else if self.connected {
-                    "Ara"
-                } else {
-                    "Spotify’da ara"
-                },
-                true,
-                Action::Submit,
-            );
-            top = 164;
             if let View::Search(_, selected) = self.view {
                 if self.connected {
                     let mut left = X;
@@ -1303,14 +1351,14 @@ impl App {
                     ] {
                         self.button(
                             c,
-                            Rect(left, 153, span, 33),
+                            Rect(left, 90, span, 33),
                             name,
                             k == selected,
                             Action::Filter(k),
                         );
                         left += span + 7;
                     }
-                    top = 201;
+                    top = 136;
                 }
             }
             if !self.connected || matches!(&self.view,View::Search(q,_) if q.is_empty()) {
@@ -1479,18 +1527,32 @@ impl App {
         let right = X + width;
         self.playlist_cover(c, list, X, 78, 96);
         c.text(
-            Rect(X + 114, 91, width - 238, 40),
+            Rect(X + 114, 76, width - 238, 40),
             &list.title,
             28,
             700,
             INK,
         );
         c.text(
-            Rect(X + 114, 132, width - 238, 26),
+            Rect(X + 114, 115, width - 238, 26),
             &list.artist,
             16,
             400,
             DIM,
+        );
+        self.button(
+            c,
+            Rect(X + 114, 145, 92, 32),
+            "Düzenle",
+            false,
+            Action::Edit(Some(list.uri.clone())),
+        );
+        self.button(
+            c,
+            Rect(X + 214, 145, 130, 32),
+            "Spotify’da aç",
+            false,
+            Action::Open(format!("https://open.spotify.com/playlist/{}", list.uri)),
         );
         self.playlist_play(c, list, right - 84, 126, 24);
         let uri = format!("spotify:playlist:{}", list.uri);
@@ -1556,7 +1618,7 @@ impl App {
             );
         }
     }
-    fn rows(&mut self, c: &mut Canvas, w: i32, h: i32, y: i32, history: bool) {
+    pub(super) fn rows(&mut self, c: &mut Canvas, w: i32, h: i32, y: i32, history: bool) {
         let height = h - if history { 112 } else { 128 } - y;
         self.capacity = (height / 56).max(1) as usize;
         self.scrollbar(
@@ -1796,7 +1858,9 @@ impl App {
         if self.queue.items.is_empty() {
             c.center(
                 Rect(x + 6, y + 56, width - 12, height - 64),
-                if self.queue_available() {
+                if self.offline.active() {
+                    "Klasörün sonundasın."
+                } else if self.queue_available() {
                     self.queue.status()
                 } else {
                     "Spotify hesabını bağla."
@@ -1852,6 +1916,7 @@ impl App {
         let active = self.player.is_some();
         c.fill(Rect(0, y, w, h - y), NAV);
         c.fill(Rect(0, y, w, 1), LINE);
+        radio::trim(c, self.theme.2, w, y);
         c.sleeve(20, y + 21, 54, p.cover.as_ref());
         let cx = w / 2;
         let nw = cx - 235;
@@ -1977,6 +2042,9 @@ impl App {
             (54, "\u{e893}", Command::Next),
         ] {
             let r = Rect(cx + delta - 21, cy - 21, 42, 42);
+            if self.theme.2 == MiniTheme::Winamp && delta != 0 {
+                radio::key(c, r, false);
+            }
             let hot = self.target(
                 r,
                 if !active && !self.connected && !self.solo.enabled() {

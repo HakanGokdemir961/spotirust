@@ -9,13 +9,18 @@ pub enum MiniTheme {
     Classic,
     Dolphins,
     Spider,
+    Winamp,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Theme(pub [u32; 4], pub MiniTheme);
+pub struct Theme(pub [u32; 4], pub MiniTheme, pub MiniTheme);
 
 impl Default for Theme {
     fn default() -> Self {
-        Self([BG, GREEN, INK, BLUE], MiniTheme::Classic)
+        Self(
+            [BG, GREEN, INK, BLUE],
+            MiniTheme::Classic,
+            MiniTheme::Classic,
+        )
     }
 }
 
@@ -48,12 +53,29 @@ impl Theme {
             }
             *c = u32::from_str_radix(part, 16).ok()?;
         }
-        match (parts.next(), parts.next()) {
-            (None, None) => Some(Self(colors, MiniTheme::Classic)),
-            (Some("dolphins"), None) => Some(Self(colors, MiniTheme::Dolphins)),
-            (Some("spider"), None) => Some(Self(colors, MiniTheme::Spider)),
+        let parse = |s| match s {
+            None | Some("classic") => Some(MiniTheme::Classic),
+            Some("spider") => Some(MiniTheme::Spider),
+            Some("dolphins") => Some(MiniTheme::Dolphins),
+            Some("winamp") => Some(MiniTheme::Winamp),
             _ => None,
+        };
+        let t = Self(colors, parse(parts.next())?, parse(parts.next())?);
+        parts.next().is_none().then_some(t)
+    }
+    pub fn main(mut self) -> Self {
+        let palette = match self.2 {
+            MiniTheme::Classic => return self,
+            MiniTheme::Dolphins => [0x05182e, 0x42e3ff, 0xe2fbff],
+            MiniTheme::Spider => [0x191f31, 0xff5266, 0xf0f5ff],
+            MiniTheme::Winamp => [0x26263f, 0xacff43, 0xf7efd9],
+        };
+        for (i, v) in palette.into_iter().enumerate() {
+            if self.0[i] == Self::default().0[i] {
+                self.0[i] = v
+            }
         }
+        self
     }
     pub fn load() -> Self {
         if cfg!(test) {
@@ -71,11 +93,14 @@ impl Theme {
         let path = Self::path().ok_or(io::ErrorKind::NotFound)?;
         fs::create_dir_all(path.parent().unwrap())?;
         let mut data = self.0.map(|c| format!("{c:06X}")).join(" ");
-        data.push_str(match self.1 {
-            MiniTheme::Classic => "",
-            MiniTheme::Dolphins => " dolphins",
-            MiniTheme::Spider => " spider",
-        });
+        for t in [self.1, self.2] {
+            data.push_str(match t {
+                MiniTheme::Classic => " classic",
+                MiniTheme::Dolphins => " dolphins",
+                MiniTheme::Spider => " spider",
+                MiniTheme::Winamp => " winamp",
+            });
+        }
         fs::write(path, data)
     }
     pub fn color(self, c: u32) -> u32 {

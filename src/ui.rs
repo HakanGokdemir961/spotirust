@@ -11,9 +11,11 @@ use windows_sys::Win32::{
     UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
+mod editor;
 mod jog;
 mod keyboard;
 mod layout;
+mod offline;
 mod queue;
 mod radio;
 mod volume;
@@ -24,9 +26,15 @@ use windows_sys::Win32::UI::Controls::{EM_SETLIMITTEXT, EM_SETPASSWORDCHAR, EM_S
 enum SettingsTab {
     Colors,
     MiniThemes,
+    MainThemes,
 }
 #[derive(Clone, Debug)]
 enum Action {
+    MainTheme(MiniTheme),
+    PickFile(bool),
+    Edit(Option<String>),
+    Folder,
+    StopLocal,
     ToggleQueue,
     QueuePanel,
     SongLink(Option<usize>),
@@ -250,6 +258,9 @@ struct App {
     client_setup: bool,
     theme: Theme,
     settings_tab: SettingsTab,
+    editor: editor::Editor,
+    offline: offline::Library,
+    pick_file: Option<bool>,
     picker: Option<usize>,
 }
 impl App {
@@ -326,6 +337,9 @@ impl App {
             client_setup: false,
             theme: Theme::load(),
             settings_tab: SettingsTab::Colors,
+            editor: Default::default(),
+            offline: Default::default(),
+            pick_file: None,
             picker: None,
         }
     }
@@ -333,6 +347,9 @@ impl App {
         self.notice = Some((msg.into(), Instant::now() + Duration::from_secs(5)));
     }
     fn send(&mut self, cmd: Command) -> bool {
+        if self.offline.active() && self.local_command(&cmd) {
+            return true;
+        }
         if matches!(
             cmd,
             Command::Play(_) | Command::PlayInList(..) | Command::Next | Command::Previous
@@ -372,6 +389,8 @@ impl App {
                     | Command::RemoveTrack { .. }
                     | Command::Renew(_)
                     | Command::Recent
+                    | Command::ReadPlaylist(_)
+                    | Command::WritePlaylist(_)
                     | Command::PlaylistInfo(_)
                     | Command::TrackInfo(_)
                     | Command::ArtistInfo(..)
@@ -565,6 +584,9 @@ impl App {
         self.scroll_pending = 0;
         self.capacity = 0;
         self.view = view;
+        if self.view == View::Downloads {
+            self.scan_files()
+        }
         if self.connected && self.view == View::Lists {
             self.items.clone_from(&self.shelf.lists);
             self.more = self.shelf.more;
@@ -676,7 +698,7 @@ impl App {
                 Event::Mode(mode) => {
                     if self.solo.mode != mode {
                         self.queue = Default::default();
-                        if !mode.paired() || !self.solo.mode.paired() {
+                        if (!mode.paired() || !self.solo.mode.paired()) && !self.offline.active() {
                             self.player = None;
                             if !self.connected {
                                 self.history.clear();
@@ -697,6 +719,7 @@ impl App {
                         }
                     }
                 }
+                Event::Player(_) if self.offline.active() => continue,
                 Event::Player(value) => {
                     let mut p = value.map(|p| *p);
                     if let (Some(old), Some(new)) = (&self.player, &mut p) {
@@ -757,7 +780,7 @@ impl App {
         self.profile.clear();
         self.saved = false;
         self.history.clear();
-        if !self.solo.enabled() {
+        if !self.solo.enabled() && !self.offline.active() {
             self.player = None;
         }
         self.poll_pending = false;
@@ -774,6 +797,7 @@ impl App {
     fn tick(&mut self) -> bool {
         let now = Instant::now();
         let mut dirty = self.solo_events();
+        dirty |= self.local_tick();
         dirty |= self.volume.expire();
         if let Some(rx) = &self.track_covers.pending {
             for (url, data) in rx.try_iter() {
@@ -788,6 +812,9 @@ impl App {
             }
         }
         while let Ok((remote, cmd, outcome, saved)) = self.inbox.try_recv() {
+            if matches!(cmd, Command::ReadPlaylist(_) | Command::WritePlaylist(_)) {
+                self.editor.busy = false;
+            }
             if matches!(cmd, Command::RemoveTrack { .. }) {
                 self.removing = None;
             }
@@ -829,6 +856,8 @@ impl App {
                             | Command::RemoveTrack { .. }
                             | Command::Renew(_)
                             | Command::Recent
+                            | Command::ReadPlaylist(_)
+                            | Command::WritePlaylist(_)
                             | Command::PlaylistInfo(_)
                             | Command::TrackInfo(_)
                             | Command::ArtistInfo(..)
@@ -897,8 +926,12 @@ impl App {
             }
             dirty |= !matches!(outcome, Ok(Reply::Player(None)));
             match outcome {
+                Ok(Reply::Queue(_)) if self.offline.active() => continue,
                 Ok(Reply::Queue(items)) => self.queue.update(items),
                 Ok(Reply::Queued) => self.queued(),
+                Ok(Reply::PlaylistRead(d, art)) => self.read_details(d, art),
+                Ok(Reply::PlaylistWritten(item, ok)) => self.written(item, ok),
+                Ok(Reply::Player(_)) if self.offline.active() => continue,
                 Ok(Reply::Player(value)) => {
                     if self.player.as_ref().map(|p| &p.item.uri)
                         != value.as_ref().map(|p| &p.item.uri)
@@ -972,6 +1005,8 @@ impl App {
                 Ok(Reply::NeedPermission) => {
                     if let Command::Save(track) = cmd {
                         self.renew_permissions(Some(track));
+                    } else if matches!(cmd, Command::WritePlaylist(_)) {
+                        self.renew_permissions(None);
                     }
                 }
                 Ok(Reply::Renewed) => self.tell("Spotify izinleri yenilendi."),
@@ -1069,7 +1104,9 @@ impl App {
                         self.send(Command::Recent);
                     }
                     self.profile = name;
-                    if !self.solo.enabled() {
+                    if self.offline.active() {
+                        self.history.clear()
+                    } else if !self.solo.enabled() {
                         self.player = None;
                         self.history.clear();
                     } else if let Some(player) = self.player.clone() {
@@ -1154,10 +1191,17 @@ impl App {
             self.restoring = self.send(Command::Restore);
             dirty = true;
         }
-        if !self.restoring && !self.solo.enabled() && !self.poll_pending && now >= self.next_poll {
+        if !self.offline.active()
+            && !self.restoring
+            && !self.solo.enabled()
+            && !self.poll_pending
+            && now >= self.next_poll
+        {
             self.poll_pending = self.send(Command::Poll);
         }
-        dirty |= self.poll_queue(now);
+        if !self.offline.active() {
+            dirty |= self.poll_queue(now);
+        }
         if self.notice.as_ref().is_some_and(|(_, until)| *until <= now) {
             self.notice = None;
             dirty = true
@@ -1336,6 +1380,17 @@ impl App {
     fn act(&mut self, action: Action) {
         self.notice = None;
         match action {
+            Action::PickFile(audio) => {
+                if audio || !self.editor.busy {
+                    self.pick_file = Some(audio)
+                }
+            }
+            Action::Edit(id) => self.start_edit(id),
+            Action::Folder => self.open_folder(),
+            Action::StopLocal => self.stop_local(),
+            Action::AddTrack | Action::SongLink(_) if self.offline.active() => {
+                self.navigate(View::Downloads, 0)
+            }
             Action::ToggleQueue => {
                 self.queue.open = !self.queue.open;
                 self.queue.scroll = 0;
@@ -1419,9 +1474,12 @@ impl App {
                 }
             }
             Action::PickColor(i) => self.picker = Some(i),
-            Action::MiniTheme(mode) => self.apply_theme(Theme(self.theme.0, mode)),
+            Action::MiniTheme(mode) => self.apply_theme(Theme(self.theme.0, mode, self.theme.2)),
+            Action::MainTheme(mode) => self.apply_theme(Theme(self.theme.0, self.theme.1, mode)),
             Action::SettingsTab(tab) => self.settings_tab = tab,
-            Action::ResetColors => self.apply_theme(Theme(Theme::default().0, self.theme.1)),
+            Action::ResetColors => {
+                self.apply_theme(Theme(Theme::default().0, self.theme.1, self.theme.2))
+            }
             Action::ToggleHistory => {
                 self.show_tracks = !self.show_tracks;
                 self.scroll = 0;
@@ -1491,6 +1549,7 @@ impl App {
             Action::Cancel => self.cancel.store(true, Ordering::Relaxed),
             Action::ClientSetup => self.client_setup = !self.client_setup,
             Action::Submit => match self.view {
+                View::Editor(_) => self.save_details(),
                 View::Soloist if matches!(self.solo.mode, Mode::Off | Mode::Failed) => {
                     if self.download.is_some() {
                         self.tell("Önce indirmenin tamamlanmasını bekle.");
@@ -1528,6 +1587,7 @@ impl App {
                 View::Search(..) => self.search(self.input()),
                 _ => {}
             },
+            Action::Item(item) if item.uri.starts_with("local:") => self.start_local(&item.uri),
             Action::Item(item) => {
                 if self.connected && item.uri.starts_with("spotify:artist:") {
                     self.back.push(self.view.clone());
@@ -1661,12 +1721,35 @@ impl App {
                 Some(Rect(layout::X + 40, 231, w - layout::X - 248, 24))
             }
             View::Search(..) if !self.mini => {
-                Some(Rect(layout::X + 20, 106, w - layout::X - 230, 24))
+                let r = layout::search_rect(w, &self.view);
+                Some(Rect(r.0 + 43, 32, r.2 - 86, 24))
+            }
+            View::Editor(_) if self.editor.ready && !self.mini && !self.queue.open => {
+                Some(Rect(layout::X + 193, 187, w - layout::X - 237, 24))
             }
             _ => None,
         };
         let rect = rect.map(|r| unsafe { window_scale(self.window, false).rect(r) });
         unsafe {
+            if matches!(self.view, View::Editor(_)) && rect.is_some() {
+                let Rect(x, y, width, height) = window_scale(self.window, false).rect(Rect(
+                    layout::X + 193,
+                    269,
+                    w - layout::X - 237,
+                    80,
+                ));
+                SetWindowPos(
+                    self.editor.description,
+                    null_mut(),
+                    x,
+                    y,
+                    width,
+                    height,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            } else if IsWindowVisible(self.editor.description) != 0 {
+                ShowWindow(self.editor.description, SW_HIDE);
+            }
             if let Some(Rect(x, y, width, height)) = rect {
                 let new_view = self.edit_view.as_ref() != Some(&self.view);
                 if new_view {
@@ -1699,6 +1782,13 @@ impl App {
                 if new_view {
                     let value = match &self.view {
                         View::Search(q, _) => q,
+                        View::Editor(_) => {
+                            SetWindowTextW(
+                                self.editor.description,
+                                wide(&self.editor.draft.description).as_ptr(),
+                            );
+                            &self.editor.draft.title
+                        }
                         View::Soloist => "",
                         _ => &self.client_id,
                     };
@@ -1708,6 +1798,14 @@ impl App {
                     self.edit_view = Some(self.view.clone());
                 }
             } else if self.edit_rect.is_some() {
+                if matches!(self.edit_view, Some(View::Editor(_)))
+                    && matches!(self.view, View::Editor(_))
+                {
+                    self.editor.draft.title = self.input();
+                    let mut buf = [0; 1024];
+                    let n = GetWindowTextW(self.editor.description, buf.as_mut_ptr(), 1024);
+                    self.editor.draft.description = String::from_utf16_lossy(&buf[..n as usize]);
+                }
                 SetWindowTextW(self.edit, wide("").as_ptr());
                 ShowWindow(self.edit, SW_HIDE);
                 self.edit_view = None;
@@ -1859,7 +1957,7 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 .with(|cell| {
                     cell.try_borrow()
                         .ok()
-                        .and_then(|state| state.as_ref().map(|(a, _)| a.theme))
+                        .and_then(|state| state.as_ref().map(|(a, _)| a.theme.main()))
                 })
                 .unwrap_or_default();
             SetTextColor(dc, rgb(theme.color(INK)));
@@ -1871,6 +1969,7 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
     // Native child controls can re-enter this callback during SetFocus/SetWindowPos.
     let mut picker = None;
+    let mut files = None;
     let handled = STATE.with(|cell| {
         let mut state = cell.try_borrow_mut().ok()?;
         let (app, res) = state.as_mut()?;
@@ -1899,6 +1998,12 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_DPICHANGED => {
                 SendMessageW(
                     app.edit,
+                    WM_SETFONT,
+                    res.font(window_scale(window, false).px(17), 400) as usize,
+                    1,
+                );
+                SendMessageW(
+                    app.editor.description,
                     WM_SETFONT,
                     res.font(window_scale(window, false).px(17), 400) as usize,
                     1,
@@ -1952,8 +2057,9 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let dirty = app.tick();
                 let active = keyboard::controls_available(app.solo.mode, app.player.is_some());
                 // Spotify Desktop already publishes its own Windows media session.
-                let status = (active && (app.connected || app.solo.enabled()))
-                    .then(|| app.player.as_ref().is_some_and(|p| p.playing));
+                let status = (active
+                    && (app.connected || app.solo.enabled() || app.offline.active()))
+                .then(|| app.player.as_ref().is_some_and(|p| p.playing));
                 app.media_keys.sync(window, active, status);
                 if !dirty || IsIconic(window) != 0 {
                     return Some(0);
@@ -2047,6 +2153,7 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_LBUTTONUP => {
                 SetFocus(window);
                 app.click(point);
+                files = app.pick_file.take();
                 picker = app.picker.take().map(|i| (i, app.theme));
             }
             WM_MOUSEWHEEL
@@ -2118,6 +2225,28 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         Some(0)
     });
     // The modal dialog pumps window messages. Release the STATE borrow first.
+    if let Some(audio) = files {
+        let paths = editor::choose(window, audio);
+        if !paths.is_empty() {
+            STATE.with(|cell| {
+                if let Some((app, _)) = cell.borrow_mut().as_mut() {
+                    if audio {
+                        app.import_audio(paths)
+                    } else if let Some(bytes) = std::fs::metadata(&paths[0])
+                        .ok()
+                        .filter(|m| m.len() <= 32000000)
+                        .and_then(|_| std::fs::read(&paths[0]).ok())
+                        .and_then(|b| jpeg_cover(b.into()))
+                    {
+                        app.editor.draft.cover = Some(bytes)
+                    } else {
+                        app.tell("Kapak okunamadı. Daha küçük bir JPEG veya PNG seç.")
+                    }
+                }
+            });
+            InvalidateRect(window, null(), 1);
+        }
+    }
     if let Some((i, mut theme)) = picker {
         use windows_sys::Win32::UI::Controls::Dialogs::*;
         let mut custom = [0xffffff; 16];
@@ -2224,6 +2353,28 @@ pub fn run() {
         );
         SendMessageW(edit, EM_SETLIMITTEXT, 256, 0);
         let mut app = App::new(hwnd, edit);
+        let desc = CreateWindowExW(
+            0,
+            wide("EDIT").as_ptr(),
+            null(),
+            WS_CHILD | (ES_MULTILINE | ES_AUTOVSCROLL) as u32,
+            0,
+            0,
+            10,
+            10,
+            hwnd,
+            null_mut(),
+            instance,
+            null(),
+        );
+        SendMessageW(
+            desc,
+            WM_SETFONT,
+            res.font(window_scale(hwnd, false).px(17), 400) as usize,
+            0,
+        );
+        SendMessageW(desc, EM_SETLIMITTEXT, 300, 0);
+        app.editor.description = desc;
         let initialized =
             RoInitialize(windows::Win32::System::WinRT::RO_INIT_SINGLETHREADED).is_ok();
         app.restoring = app.send(Command::Restore);
@@ -2232,9 +2383,9 @@ pub fn run() {
         ShowWindow(hwnd, SW_SHOWNORMAL);
         let mut message = MSG::default();
         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
-            if message.hwnd == edit
+            if (message.hwnd == edit || message.hwnd == desc)
                 && message.message == WM_KEYDOWN
-                && keyboard::handle(hwnd, edit, message.wParam as u16)
+                && keyboard::handle(hwnd, message.hwnd, message.wParam as u16)
             {
                 continue;
             }
@@ -2879,7 +3030,46 @@ mod tests {
             }
             app.click((233, 37));
             assert_eq!(app.view, View::Settings);
-            let custom = Theme([0x24142a, 0xff8899, 0xffeeee, 0xff7733], MiniTheme::Classic);
+            assert!(matches!(app.hit((68, 122)), Some((_, Action::Edit(None)))));
+            assert!(matches!(
+                app.hit((96, 122)),
+                Some((_, Action::Go(View::Downloads)))
+            ));
+            assert!(matches!(
+                app.hit((520, 44)),
+                Some((_, Action::Go(View::Search(..))))
+            ));
+            app.connected = true;
+            app.start_edit(None);
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            assert!(matches!(app.hit((718, 425)), Some((_, Action::Submit))));
+            assert!(matches!(
+                app.hit((355, 340)),
+                Some((_, Action::PickFile(false)))
+            ));
+            app.connected = false;
+            app.navigate(View::Settings, 0);
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            app.click((710, 96));
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            app.click((685, 386));
+            assert_eq!(app.theme.2, MiniTheme::Winamp);
+            assert_eq!(app.theme.1, MiniTheme::Classic);
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            if let Some(path) = std::env::var_os("SPOTIRUST_MAIN_BGRA") {
+                GdiFlush();
+                std::fs::write(
+                    path,
+                    std::slice::from_raw_parts(pixels.cast::<u8>(), 1044 * 697 * 4),
+                )
+                .unwrap();
+            }
+            app.click((340, 96));
+            let custom = Theme(
+                [0x24142a, 0xff8899, 0xffeeee, 0xff7733],
+                MiniTheme::Classic,
+                MiniTheme::Classic,
+            );
             app.apply_theme(custom);
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
             GdiFlush();
@@ -2901,16 +3091,25 @@ mod tests {
                 .iter()
                 .any(|(_, a)| matches!(a, Action::PickColor(_) | Action::ResetColors)));
             app.click((789, 345));
-            assert_eq!(app.theme, Theme(custom.0, MiniTheme::Spider));
+            assert_eq!(
+                app.theme,
+                Theme(custom.0, MiniTheme::Spider, MiniTheme::Classic)
+            );
             app.click((675, 257));
-            assert_eq!(app.theme, Theme(custom.0, MiniTheme::Dolphins));
+            assert_eq!(
+                app.theme,
+                Theme(custom.0, MiniTheme::Dolphins, MiniTheme::Classic)
+            );
             app.click((562, 169));
             assert_eq!(app.theme, custom);
             app.click((789, 345));
             app.click((344, 96));
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
             app.click((770, 414));
-            assert_eq!(app.theme, Theme(Theme::default().0, MiniTheme::Spider));
+            assert_eq!(
+                app.theme,
+                Theme(Theme::default().0, MiniTheme::Spider, MiniTheme::Classic)
+            );
             app.apply_theme(Theme::default());
             app.click((497, 96));
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
@@ -3049,6 +3248,8 @@ mod tests {
             ));
             app.covers.load_profile(String::new());
             assert!(app.covers.profile().is_none());
+            let jpeg = jpeg_cover(Arc::from(cover)).unwrap();
+            assert!(jpeg.starts_with(&[255, 216]) && jpeg.len() <= 192 * 1024);
             app.view = View::Lists;
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
             assert_eq!(GetPixel(dc, 314, 119), rgb(0xff0000));
@@ -3215,7 +3416,7 @@ mod tests {
             let search = View::Search("Ada".into(), Kind::All);
             app.navigate(search.clone(), 0);
             for (uri, y) in [
-                ("spotify:artist:abc", 223),
+                ("spotify:artist:abc", 158),
                 ("spotify:album:rec", 204),
                 ("spotify:track:xyz", 204),
             ] {
@@ -3225,9 +3426,9 @@ mod tests {
                     ..Default::default()
                 }];
                 Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
-                if y == 223 {
+                if y == 158 {
                     assert!(matches!(
-                        app.hit((472, 168)),
+                        app.hit((472, 105)),
                         Some((_, Action::Filter(Kind::Artist)))
                     ));
                 }
@@ -3372,6 +3573,21 @@ mod tests {
             };
             assert_ne!(frame(0., true), frame(0.9, true));
             assert_eq!(frame(0., true), frame(0.9, false));
+            app.act(Action::MiniTheme(MiniTheme::Winamp));
+            Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
+            assert!(matches!(
+                app.hit((70, 133)),
+                Some((_, Action::Send(Command::Toggle)))
+            ));
+            assert!(matches!(app.hit((280, 105)), Some((_, Action::Seek))));
+            if let Some(path) = std::env::var_os("SPOTIRUST_WINAMP_BGRA") {
+                GdiFlush();
+                std::fs::write(
+                    path,
+                    std::slice::from_raw_parts(pixels.cast::<u8>(), 1044 * 697 * 4),
+                )
+                .unwrap();
+            }
             app.act(Action::MiniTheme(MiniTheme::Spider));
             app.player.as_mut().unwrap().playing = true;
             app.updated = Instant::now();

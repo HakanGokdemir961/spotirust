@@ -75,6 +75,77 @@ impl Image {
         }
     }
 }
+pub fn jpeg_cover(data: Arc<[u8]>) -> Option<Arc<[u8]>> {
+    use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
+    let source = Image::new(data)?;
+    unsafe {
+        let (mut w, mut h) = (0, 0);
+        if GdipGetImageWidth(source.image, &mut w) != 0
+            || GdipGetImageHeight(source.image, &mut h) != 0
+            || w.saturating_mul(h) > 48000000
+            || w.min(h) == 0
+        {
+            return None;
+        }
+        let side = w.min(h) as i32;
+        let jpeg = windows_sys::core::GUID::from_u128(0x557cf401_1a04_11d3_9a73_0000f81ef32e);
+        for size in [640, 512, 384] {
+            let raw = SHCreateMemStream(std::ptr::null(), 0);
+            if raw.is_null() {
+                return None;
+            }
+            let stream = IStream::from_raw(raw);
+            let mut bitmap = null_mut();
+            if GdipCreateBitmapFromScan0(size, size, 0, 0x26200a, null_mut(), &mut bitmap) != 0 {
+                return None;
+            }
+            let mut g = null_mut();
+            if GdipGetImageGraphicsContext(bitmap.cast(), &mut g) != 0 {
+                GdipDisposeImage(bitmap.cast());
+                return None;
+            }
+            GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
+            let drawn = GdipDrawImageRectRectI(
+                g,
+                source.image,
+                0,
+                0,
+                size,
+                size,
+                (w as i32 - side) / 2,
+                (h as i32 - side) / 2,
+                side,
+                side,
+                UnitPixel,
+                null_mut(),
+                0,
+                null_mut(),
+            );
+            GdipDeleteGraphics(g);
+            let saved = GdipSaveImageToStream(bitmap.cast(), raw, &jpeg, std::ptr::null());
+            GdipDisposeImage(bitmap.cast());
+            if drawn != 0 || saved != 0 {
+                return None;
+            }
+            stream.Seek(0, STREAM_SEEK_SET, None).ok()?;
+            let mut bytes = vec![0u8; 192 * 1024 + 1];
+            let mut read = 0;
+            stream
+                .Read(
+                    bytes.as_mut_ptr().cast(),
+                    bytes.len() as u32,
+                    Some(&mut read),
+                )
+                .ok()
+                .ok()?;
+            if read > 0 && read < bytes.len() as u32 {
+                bytes.truncate(read as usize);
+                return Some(bytes.into());
+            }
+        }
+    }
+    None
+}
 impl Drop for Image {
     fn drop(&mut self) {
         unsafe {

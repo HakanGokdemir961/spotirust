@@ -157,6 +157,32 @@ pub(super) fn sprite(c: &Canvas, cx: i32, top: i32, angle: f32, scale: i32) {
     }
 }
 
+// Mirror the left half. The two bright eyes double as pause bars.
+const EMBLEM: [&[u8; 15]; 22] = [
+    b".....rr........",
+    b"....hrr.....###",
+    b"....hrd...##hhh",
+    b".....rr..#hrrrr",
+    b".rr...rr#hrrrrr",
+    b"hrrr...#hrrrrrr",
+    b"hr.rrr.#rr####r",
+    b"....drr#r#wwww#",
+    b"......d#r#wwww#",
+    b"..rrr..#r#wwww#",
+    b".hrrrrr#r#wwww#",
+    b"rr...dd#r#wwww#",
+    b"rd.....#r#wwww#",
+    b".......#r#bbbb#",
+    b".......#rr####r",
+    b"........#pppr#r",
+    b"......rr#prrrr#",
+    b".....hrrd#drrrr",
+    b"....hrd...#dddd",
+    b"....rr.....####",
+    b"....rd.........",
+    b"....dd.........",
+];
+
 fn key(c: &mut Canvas, r: Rect, icon: &str, active: bool, hot: bool, primary: bool) {
     let Rect(x, y, w, h) = r;
     let (face, edge, base) = if primary {
@@ -171,6 +197,39 @@ fn key(c: &mut Canvas, r: Rect, icon: &str, active: bool, hot: bool, primary: bo
     c.fill(Rect(x + 4, y + 2, w - 8, h - 4), base);
     c.fill(Rect(x + 2, y + 4, w - 4, h - 10), face);
     c.fill(Rect(x + 5, y + 2, w - 10, 2), edge);
+    if primary && active {
+        c.fill(
+            Rect(x + 4, y + 4, w - 8, h - 10),
+            if hot { 0x35425c } else { 0x1c2132 },
+        );
+        let center = x + w / 2;
+        let top = y + (h - EMBLEM.len() as i32) / 2 - 1 - i32::from(hot);
+        for (dy, row) in EMBLEM.iter().enumerate() {
+            for (dx, pixel) in row.iter().enumerate() {
+                let color = match pixel {
+                    b'r' => {
+                        if hot {
+                            0xff646d
+                        } else {
+                            0xff3949
+                        }
+                    }
+                    b'h' => 0xff9786,
+                    b'd' => 0xc32646,
+                    b'w' => WHITE,
+                    b'b' => 0xa6dcff,
+                    b'p' => 0xff9da8,
+                    b'#' => DARK,
+                    _ => continue,
+                };
+                let offset = (row.len() - dx) as i32;
+                for px in [center - offset, center + offset - 1] {
+                    c.fill(Rect(px, top + dy as i32, 1, 1), color);
+                }
+            }
+        }
+        return;
+    }
     c.icon(
         Rect(x, y - 2, w, h),
         icon,
@@ -276,13 +335,7 @@ impl App {
                 Action::Send(Command::Shuffle(!p.shuffle)),
             ),
             (224, 36, "\u{e892}", false, Action::Send(Command::Previous)),
-            (
-                263,
-                46,
-                if p.playing { "\u{e769}" } else { "\u{e768}" },
-                false,
-                toggle,
-            ),
+            (263, 46, "\u{e768}", p.playing, toggle),
             (312, 36, "\u{e893}", false, Action::Send(Command::Next)),
             (
                 351,

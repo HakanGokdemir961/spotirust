@@ -4,7 +4,19 @@ Windows için Rust ile yazılmış Türkçe Spotify arayüzü. Spotify masaüst�
 
 Sol üstteki **Ana sayfa** düğmesi son dinlediğin sanatçıları, şarkıları ve çalma listelerini açar. Her bölümde en fazla sekiz öğe gösterilir. **Şimdi çalıyor** düğmesiyle oynatıcıya dönebilirsin. Soldaki kitaplık açık kalır. Listeye tıklayarak parçalarını görebilir, kapaktaki oynat simgesiyle listeyi başlatabilirsin.
 
-**Ara** bölümünde bir ad yazıp Enter’a bas. **Tümü** sonuçlarını şarkı, sanatçı, albüm veya çalma listesi olarak filtreleyebilirsin. Sanatçıya tıklayarak albümlerini, albüme tıklayarak şarkılarını aç. **Geri** veya Esc ile önceki görünüme dön. Uygulama içindeki katalog ve Spotify geçmişi için Web API erişimi gerekir.
+## Çalma listeleri ve yerel müzik
+
+Sol menüdeki **+** ile yeni bir gizli Spotify listesi oluştur. Bir listeyi açıp **Düzenle** ile adını, açıklamasını ve kapağını değiştirebilirsin. Kapak seçici JPG ve PNG dosyalarını ortadan kare kırpar, Spotify için JPEG olarak hazırlar. Spotify hesabın üzerinde değişiklik yapmaya yetkili olmalı. Mevcut listelerin gizliliği korunur. İlk kapak yüklemesinde tarayıcıda `ugc-image-upload` iznini onaylayıp yeniden **Kaydet** düğmesine basman gerekebilir.
+
+**↓ İndirilenler → Dosya ekle** ile bilgisayarından MP3, WAV, FLAC, M4A, AAC ve WMA parçaları seçebilirsin. Destek, Windows'ta kurulu ses codec'lerine bağlıdır. Dosyalar Windows İndirilenler klasörünün altındaki `Spotirust` klasörüne kopyalanır. Aynı adlı dosyalar atlanır. **Klasörü aç** ile her yerel liste için ayrı bir alt klasör oluşturup müziklerini yerleştir ve **Yenile** düğmesine bas. Şarkı adları için `Sanatçı - Parça.mp3` biçimini kullanabilirsin. Çalmak için bir satıra tıkla. **Spotify’a dön** yerel oynatmayı kapatır.
+
+[Spotify Web API](https://developer.spotify.com/documentation/web-api) tam şarkı dosyaları sağlamaz. Spotify Premium indirmelerini [resmî uygulamada](https://support.spotify.com/us/article/listen-offline/) yönetebilirsin. Bir listenin **Spotify’da aç** bağlantısı seni o listeye götürür.
+
+**Ayarlar → Ana oynatıcı temaları** ve **Mini oynatıcı temaları** sekmelerinden Klasik, Yunuslar, Örümcek ve Winamp seçeneklerini bağımsız seçebilirsin. Ana pencere çizimleri video kullanmaz. **Renkler** sekmesindeki özel seçimler tema renklerinin önüne geçer.
+
+## Arama
+
+Üstteki arama çubuğuna tıkla veya **Ctrl+K** ile bir ad yazıp Enter’a bas. **Tümü** sonuçlarını şarkı, sanatçı, albüm veya çalma listesi olarak filtreleyebilirsin. Sanatçıya tıklayarak albümlerini, albüme tıklayarak şarkılarını aç. **Geri** veya Esc ile önceki görünüme dön. Uygulama içindeki katalog ve Spotify geçmişi için Web API erişimi gerekir.
 
 [Windows x64 sürümleri](https://github.com/HakanGokdemir961/spotirust/releases) · [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
 

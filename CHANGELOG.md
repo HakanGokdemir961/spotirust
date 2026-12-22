@@ -1,5 +1,22 @@
 # Sürüm notları
 
+## v0.5.0
+
+### Kitaplık ve arama
+
+- Sol menüdeki **+** ile gizli çalma listesi oluştur. Liste başlığındaki **Düzenle** ile adı, açıklamayı ve kapağı değiştir. Kapak için Spotify ek izin isteyebilir. İzin verdikten sonra kaydetmeyi tekrar dene.
+- Üstteki arama çubuğu ve **Ctrl+K** ile aramaya ulaş. Spotify'ın sunduğu en yüksek çözünürlüklü parça, albüm, sanatçı ve liste görselleri tercih edilir.
+
+### Yerel müzik
+
+- Sol menüdeki aşağı ok **İndirilenler** sayfasını açar. Bilgisayarındaki dosyaları ekle veya **İndirilenler/Spotirust** altında ayrı klasörlere yerleştirip **Yenile** düğmesine bas. Aynı klasördeki parçalar internet olmadan birlikte çalınır.
+- Spotify Web API tam şarkı dosyası vermez. Spotify listelerini çevrimdışı dinlemek için [Spotify uygulamasında indir](https://support.spotify.com/us/article/listen-offline/). Liste başlığındaki **Spotify’da aç** bağlantısı listeye götürür.
+
+### Görünüm
+
+- Mini oynatıcıya metal tuşları, kayan parça adı ve canlı spektrumuyla Winamp teması eklendi. Örümcek temasının duraklatma simgesi yenilendi.
+- **Ayarlar → Ana oynatıcı temaları** sekmesinde Klasik, Yunuslar, Örümcek ve Winamp bulunur. Ana pencerenin temaları video kullanmaz. Ana ve mini oynatıcı seçimleri ayrı kaydedilir.
+
 ## v0.4.3
 
 ### Örümcek teması

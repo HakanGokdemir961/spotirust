@@ -179,7 +179,15 @@ fn song(json: &Json) -> Option<Player> {
         .and_then(|rows| {
             (0..rows.Size().ok()?)
                 .filter_map(|i| rows.GetObjectAt(i).ok())
-                .find(|img| text(img, "url").starts_with("https://i.scdn.co/image/"))
+                .filter(|img| text(img, "url").starts_with("https://i.scdn.co/image/"))
+                .enumerate()
+                .max_by_key(|(i, img)| {
+                    (
+                        img.GetNamedNumber(&"width".into()).unwrap_or(0.) as u32,
+                        std::cmp::Reverse(*i),
+                    )
+                })
+                .map(|(_, img)| img)
         })
         .map(|img| text(&img, "url"))
         .unwrap_or_default();
