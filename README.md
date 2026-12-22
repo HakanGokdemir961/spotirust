@@ -178,3 +178,5 @@ Yerel medya oturumunu komut göndermeden sınamak için Spotify’da müzik aç�
 Kişisel kullanıma yönelik bağımsız projedir. Spotify ile resmî bir bağlantısı yoktur.
 
 Developed with OpenAI Codex
+
+sa
