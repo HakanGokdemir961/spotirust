@@ -868,7 +868,25 @@ impl App {
     }
     fn settings(&mut self, c: &mut Canvas, w: i32) {
         let width = w - X - 32;
-        c.text(Rect(X, 85, width, 32), "Tema renkleri", 20, 700, INK);
+        c.text(
+            Rect(X, 85, width - 242, 32),
+            "Mini ekran teması",
+            19,
+            700,
+            INK,
+        );
+        for (offset, label, mode) in [
+            (232, "Klasik", MiniTheme::Classic),
+            (112, "Yunuslar", MiniTheme::Dolphins),
+        ] {
+            self.button(
+                c,
+                Rect(X + width - offset, 84, 112, 34),
+                label,
+                self.theme.1 == mode,
+                Action::MiniTheme(mode),
+            );
+        }
         for (i, (label, detail, color)) in [
             ("Arka plan", "Ana pencere ve paneller", BG),
             ("Vurgu rengi", "Düğmeler, simgeler ve çubuklar", GREEN),

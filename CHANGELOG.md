@@ -1,5 +1,19 @@
 # Sürüm notları
 
+## v0.4.1
+
+### Mini oynatıcı
+
+- Ayarlar → Mini ekran teması bölümünden Klasik veya Yunuslar görünümünü seç. Yunuslar temasında animasyonlu ekran, kayan piksel yazılar ve dijital süre göstergesi bulunuyor.
+- Yunuslar temasında ışıklı halkayı tuttuğunda müzik duraklar. Saat yönünde ileri, ters yönde geri sarabilirsin. Bir tur 12 saniyedir. Halkayı bıraktığında parça seçtiğin yerden devam eder. Önceden duraklattığın parçalar duraklatılmış kalır.
+- Halkayı çevirirken dönüş hızına göre değişen plak efektini bilgisayarından duyabilirsin.
+- Mini oynatıcının başlık çubuğu kaldırıldı. Ekranın boş kısmından tutup pencereyi taşıyabilirsin. Ana pencereye dönmek için Yunuslar temasında DISP tuşuna, Klasik temada sağ alttaki genişletme tuşuna bas.
+- Ses çubuğunun altındaki dama desenli çubukla mini pencerenin şeffaflığını %80’e kadar artırabilirsin.
+
+### Arka planda oynatma
+
+- Pencere küçültüldüğünde oynatma durumu güncellenmeye devam ediyor. Windows medya denetimleri desteği eklendi. Başka bir uygulamanın kullandığı medya tuşları serbest kaldığında Spotirust tekrar bağlanmayı deniyor.
+
 ## v0.4.0
 
 ### Ana sayfa ve arama

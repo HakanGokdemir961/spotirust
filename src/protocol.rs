@@ -103,6 +103,8 @@ pub fn command(cmd: &Command, playing: bool) -> Result<String> {
             ("add_to_queue", format!(r#","uri":"{uri}""#))
         }
         Command::Toggle => (if playing { "pause" } else { "play" }, String::new()),
+        Command::Pause => ("pause", String::new()),
+        Command::ResumeAt(_) => ("play", String::new()),
         Command::Previous => ("skip_prev", String::new()),
         Command::Next => ("skip_next", String::new()),
         Command::Shuffle(on) => ("set_shuffle", format!(r#","enabled":{on}"#)),

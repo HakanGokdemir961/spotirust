@@ -47,6 +47,8 @@ impl Rect {
         x >= self.0 && y >= self.1 && x < self.0 + self.2 && y < self.1 + self.3
     }
 }
+mod animation;
+
 struct Image {
     data: Arc<[u8]>,
     _stream: IUnknown,
@@ -82,6 +84,7 @@ impl Drop for Image {
 }
 #[derive(Default)]
 pub struct Resources {
+    display_pixels: Vec<u32>,
     icons: HashMap<i32, HICON>,
     fonts: HashMap<(i32, i32), HFONT>,
     images: Vec<Image>,

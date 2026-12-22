@@ -5,11 +5,16 @@ pub const BLUE: u32 = 0x39dfff;
 pub const ON_ACCENT: u32 = 0x1000000;
 pub const ON_TEXT: u32 = 0x1000001;
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Theme(pub [u32; 4]);
+pub enum MiniTheme {
+    Classic,
+    Dolphins,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Theme(pub [u32; 4], pub MiniTheme);
 
 impl Default for Theme {
     fn default() -> Self {
-        Self([BG, GREEN, INK, BLUE])
+        Self([BG, GREEN, INK, BLUE], MiniTheme::Classic)
     }
 }
 
@@ -42,7 +47,11 @@ impl Theme {
             }
             *c = u32::from_str_radix(part, 16).ok()?;
         }
-        parts.next().is_none().then_some(Self(colors))
+        match (parts.next(), parts.next()) {
+            (None, None) => Some(Self(colors, MiniTheme::Classic)),
+            (Some("dolphins"), None) => Some(Self(colors, MiniTheme::Dolphins)),
+            _ => None,
+        }
     }
     pub fn load() -> Self {
         if cfg!(test) {
@@ -59,7 +68,11 @@ impl Theme {
         }
         let path = Self::path().ok_or(io::ErrorKind::NotFound)?;
         fs::create_dir_all(path.parent().unwrap())?;
-        fs::write(path, self.0.map(|c| format!("{c:06X}")).join(" "))
+        let mut data = self.0.map(|c| format!("{c:06X}")).join(" ");
+        if self.1 == MiniTheme::Dolphins {
+            data.push_str(" dolphins");
+        }
+        fs::write(path, data)
     }
     pub fn color(self, c: u32) -> u32 {
         let [bg, accent, ink, led] = self.0;
@@ -93,6 +106,13 @@ impl Theme {
 #[test]
 fn four_independent_colors() {
     let t = Theme::parse("000001 334455 AABBCC FF0088").unwrap();
+    assert_eq!(t.1, MiniTheme::Classic);
+    assert_eq!(
+        Theme::parse("000001 334455 AABBCC FF0088 dolphins")
+            .unwrap()
+            .1,
+        MiniTheme::Dolphins
+    );
     assert_eq!([BG, GREEN, INK, BLUE].map(|c| t.color(c)), t.0);
     assert_ne!(t.color(0x0b3049), 0x0b3049);
     assert!(Theme::parse("000000 111111 222222 xyz").is_none());

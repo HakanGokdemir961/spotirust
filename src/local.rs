@@ -55,6 +55,14 @@ impl Local {
             }
             let ok = match cmd {
                 Command::Toggle => session.TryTogglePlayPauseAsync()?.join()?,
+                Command::Pause => session.TryPauseAsync()?.join()?,
+                Command::ResumeAt(ms) => {
+                    let seek = session
+                        .TryChangePlaybackPositionAsync(i64::from(*ms) * 10_000)
+                        .and_then(|op| op.join());
+                    let resumed = session.TryPlayAsync()?.join()?;
+                    seek? && resumed
+                }
                 Command::Next => session.TrySkipNextAsync()?.join()?,
                 Command::Previous => session.TrySkipPreviousAsync()?.join()?,
                 Command::Shuffle(on) => session.TryChangeShuffleActiveAsync(*on)?.join()?,

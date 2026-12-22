@@ -44,6 +44,12 @@ Sol üstteki **Ana sayfa** düğmesi son dinlediğin sanatçıları, şarkılar�
 
 Arama sonuçlarında ve kitaplığında fare tekerleğiyle aşağı kaydırdıkça yeni sonuçlar listenin sonuna eklenir. Ses çubuğundaki noktayı sürükleyebilir veya çubuğun üzerinde fare tekerleğini kullanabilirsin. Soloist veya Spotify Connect etkinken Spotirust, Windows’ta kullanılabilen oynat/duraklat, durdur, önceki ve sonraki medya tuşlarını arka planda da dinler. Ses tuşları sistem sesini yönetir.
 
+Mini oynatıcıyı taşımak için ekranın düğme ve kaydırıcı olmayan bir yerinden tutup sürükle. Ana pencereye dönmek için Klasik temada sağ alttaki genişletme tuşuna, Yunuslar temasında **DISP** tuşuna bas.
+
+Mini oynatıcıdaki hoparlör simgeli çubuk sesi, hemen altındaki dama desenli çubuk şeffaflığı ayarlar. Alt çubuğu sağa sürükledikçe pencere %80’e kadar şeffaflaşır. Çubuğun üzerinde fare tekerleğini de kullanabilirsin. Şeffaflık ana pencereye uygulanmaz.
+
+**Ayarlar → Mini ekran teması → Yunuslar** seçeneğiyle mini oynatıcıyı oto teybi görünümüne alabilirsin. Soldaki düğmenin halkasını tuttuğunda müzik duraklar. Saat yönünde çevirerek ileri, ters yönde çevirerek geri sarabilirsin. Tam tur 12 saniyedir. Halkayı bıraktığında müzik seçtiğin yerden devam eder. Önceden duraklatılmış bir parça duraklatılmış kalır. Merkeze tıklayarak oynatmayı duraklatabilir veya sürdürebilirsin. Plak efekti bilgisayarın varsayılan ses çıkışında üretilir.
+
 **Karıştır** geçerli sırayı karıştırır. **Tekrar** düğmesi sırasıyla listeyi tekrarla, parçayı tekrarla ve kapalı seçeneklerine geçer. Yerel modda bu komutların çalışması Spotify masaüstü oturumunun Windows’a sunduğu denetimlere bağlıdır.
 
 Çalma listesini doğrudan başlatmak için kapağındaki **▶** simgesine tıkla. Kartın geri kalanı listeyi açar. Liste başlığının yanındaki karıştır simgesi seçtiğin listeyi karışık çalar. Liste zaten çalıyorsa karıştırmayı açar veya kapatır.

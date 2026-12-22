@@ -953,6 +953,18 @@ impl Web {
                     .ok_or_else(|| fail("Liste alınamadı."))?;
                 return Ok(Reply::Page(page(&data, view)?));
             }
+            Command::Pause => {
+                self.api("PUT", "/me/player/pause", None)?;
+                self.playing = false;
+            }
+            Command::ResumeAt(ms) => {
+                self.api(
+                    "PUT",
+                    "/me/player/play",
+                    Some(&format!(r#"{{"position_ms":{ms}}}"#)),
+                )?;
+                self.playing = true;
+            }
             Command::Toggle => {
                 self.api(
                     "PUT",

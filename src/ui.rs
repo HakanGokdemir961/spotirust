@@ -11,12 +11,13 @@ use windows_sys::Win32::{
     UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
+mod jog;
 mod keyboard;
 mod layout;
 mod queue;
 mod radio;
 mod volume;
-use crate::theme::Theme;
+use crate::theme::{MiniTheme, Theme};
 use soloist::{Event, Mode, Port, Request};
 use windows_sys::Win32::UI::Controls::{EM_SETLIMITTEXT, EM_SETPASSWORDCHAR, EM_SETSEL};
 #[derive(Clone, Debug)]
@@ -28,6 +29,7 @@ enum Action {
     Back,
     AddTrack,
     PickColor(usize),
+    MiniTheme(MiniTheme),
     ResetTheme,
     Go(View),
     Send(Command),
@@ -41,7 +43,9 @@ enum Action {
     Mini,
     Cancel,
     Seek,
+    Jog,
     Volume,
+    Transparency,
     Grid(bool),
     Compact,
     Fold,
@@ -189,6 +193,9 @@ struct App {
     player: Option<Player>,
     media_keys: keyboard::MediaKeys,
     volume: volume::Slider,
+    transparency: u32,
+    transparency_drag: Option<Rect>,
+    jog: jog::Jog,
     history: Vec<Item>,
     show_tracks: bool,
     track_origin: Option<(String, Item)>,
@@ -256,6 +263,9 @@ impl App {
             player: None,
             media_keys: Default::default(),
             volume: Default::default(),
+            transparency: 0,
+            transparency_drag: None,
+            jog: Default::default(),
             history: vec![],
             show_tracks: false,
             track_origin: None,
@@ -1123,7 +1133,7 @@ impl App {
     fn apply_theme(&mut self, theme: Theme) {
         self.theme = theme;
         if theme.save().is_err() {
-            self.tell("Renkler değişti ancak kaydedilemedi.")
+            self.tell("Tema değişti ancak kaydedilemedi.")
         }
         unsafe {
             if !self.edit.is_null() {
@@ -1284,6 +1294,7 @@ impl App {
                 }
             }
             Action::PickColor(i) => self.picker = Some(i),
+            Action::MiniTheme(mode) => self.apply_theme(Theme(self.theme.0, mode)),
             Action::ResetTheme => self.apply_theme(Theme::default()),
             Action::ToggleHistory => {
                 self.show_tracks = !self.show_tracks;
@@ -1423,18 +1434,25 @@ impl App {
                     self.search(format!("{} {}", item.title, item.artist))
                 }
             }
-            Action::Seek | Action::Volume => {}
+            Action::Seek | Action::Volume | Action::Transparency | Action::Jog => {}
         }
     }
 
     fn toggle_mini(&mut self) {
+        if self.jog.active() {
+            self.jog_cancel();
+        }
         unsafe {
-            let flags = WS_THICKFRAME | WS_MAXIMIZEBOX;
+            let flags = WS_OVERLAPPEDWINDOW;
             if self.mini {
                 let r = self.normal;
                 self.mini = false;
+                if self.transparency_drag.take().is_some() && GetCapture() == self.window {
+                    ReleaseCapture();
+                }
+                self.apply_transparency();
                 let style = GetWindowLongW(self.window, GWL_STYLE) as u32;
-                SetWindowLongW(self.window, GWL_STYLE, (style | flags) as i32);
+                SetWindowLongW(self.window, GWL_STYLE, ((style & !WS_POPUP) | flags) as i32);
                 self.meter = Default::default();
                 KillTimer(self.window, 2);
                 SetWindowPos(
@@ -1452,10 +1470,11 @@ impl App {
                 }
                 GetWindowRect(self.window, &mut self.normal);
                 self.mini = true;
+                self.apply_transparency();
                 self.queue.due = None;
                 self.queue.open = false;
                 let style = GetWindowLongW(self.window, GWL_STYLE) as u32 & !flags;
-                SetWindowLongW(self.window, GWL_STYLE, style as i32);
+                SetWindowLongW(self.window, GWL_STYLE, (style | WS_POPUP) as i32);
                 let fixed = mini_size(self.window);
                 self.radio_start = Instant::now();
                 SetTimer(self.window, 2, 40, None);
@@ -1482,13 +1501,20 @@ impl App {
                         ))
                     }
                 }
-                Action::Volume => return,
+                Action::Volume | Action::Transparency => return,
                 _ => {}
             }
             self.act(action)
         }
     }
     fn hit(&self, point: (i32, i32)) -> Option<(Rect, Action)> {
+        if self.mini
+            && self.theme.1 == MiniTheme::Dolphins
+            && jog::on_ring(point)
+            && self.player.as_ref().is_some_and(|p| p.item.duration > 0)
+        {
+            return Some((Rect(11, 19, 89, 89), Action::Jog));
+        }
         self.targets
             .iter()
             .rev()
@@ -1574,7 +1600,7 @@ unsafe fn window_scale(window: HWND, mini: bool) -> Scale {
     display_scale(GetDpiForWindow(window), mini)
 }
 unsafe fn mini_frame(window: HWND) -> bool {
-    GetWindowLongW(window, GWL_STYLE) as u32 & (WS_CAPTION | WS_THICKFRAME) == WS_CAPTION
+    GetWindowLongW(window, GWL_STYLE) as u32 & (WS_POPUP | WS_CAPTION | WS_THICKFRAME) == WS_POPUP
 }
 unsafe fn mini_size(window: HWND) -> POINT {
     let dpi = GetDpiForWindow(window).max(96);
@@ -1609,7 +1635,7 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             STATE.with(|cell| {
                 if let Ok(mut state) = cell.try_borrow_mut() {
                     if let Some((app, _)) = state.as_mut() {
-                        app.media_keys.sync(window, false);
+                        app.media_keys.sync(window, false, None);
                     }
                 }
             });
@@ -1617,6 +1643,25 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return 0;
         }
         WM_ERASEBKGND => return 1,
+        WM_NCHITTEST if mini_frame(window) => {
+            let mut pt = POINT {
+                x: lp as i16 as i32,
+                y: (lp >> 16) as i16 as i32,
+            };
+            ScreenToClient(window, &mut pt);
+            let scale = window_scale(window, true);
+            let draggable = STATE.with(|cell| {
+                cell.try_borrow().is_ok_and(|state| {
+                    state.as_ref().is_some_and(|(app, _)| {
+                        app.mini
+                            && app
+                                .hit((scale.logical(pt.x), scale.logical(pt.y)))
+                                .is_none()
+                    })
+                })
+            });
+            return if draggable { HTCAPTION } else { HTCLIENT } as LRESULT;
+        }
         WM_WINDOWPOSCHANGING if mini_frame(window) && IsIconic(window) == 0 => {
             let pos = &mut *(lp as *mut WINDOWPOS);
             if pos.flags & SWP_NOSIZE == 0 {
@@ -1739,6 +1784,16 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 EndPaint(window, &ps);
                 return Some(0);
             }
+            WM_TIMER if wp == 4 => {
+                if !app.jog.active() {
+                    return Some(0);
+                }
+                if !app.jog_valid() {
+                    app.jog_cancel();
+                }
+                InvalidateRect(window, null(), 0);
+                return Some(0);
+            }
             WM_TIMER if wp == 3 => {
                 if !app.volume.animate() {
                     KillTimer(window, 3);
@@ -1762,25 +1817,34 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 return Some(0);
             }
             WM_TIMER => {
-                let dirty = if IsIconic(window) != 0 {
-                    app.solo_events();
-                    false
-                } else {
-                    app.tick()
-                };
-                let active = if app.solo.enabled() {
-                    app.solo.mode == Mode::Active
-                } else {
-                    app.connected && app.player.is_some()
-                };
-                app.media_keys.sync(window, active);
-                if !dirty {
+                // Keep processing playback replies even while the window is minimized.
+                let dirty = app.tick();
+                let active = keyboard::controls_available(app.solo.mode, app.player.is_some());
+                // Spotify Desktop already publishes its own Windows media session.
+                let status = (active && (app.connected || app.solo.enabled()))
+                    .then(|| app.player.as_ref().is_some_and(|p| p.playing));
+                app.media_keys.sync(window, active, status);
+                if !dirty || IsIconic(window) != 0 {
                     return Some(0);
                 }
                 res.prune_images();
             }
             WM_LBUTTONDOWN => {
-                if let Some((r, Action::Volume)) = app.hit(point) {
+                if matches!(app.hit(point), Some((_, Action::Jog))) {
+                    SetFocus(window);
+                    app.mouse = point;
+                    app.jog_begin(point);
+                    if app.jog.active() {
+                        SetCapture(window);
+                        SetTimer(window, 4, 16, None);
+                    }
+                } else if let Some((r, Action::Transparency)) = app.hit(point) {
+                    SetFocus(window);
+                    SetCapture(window);
+                    app.mouse = point;
+                    app.transparency_drag = Some(r);
+                    app.drag_transparency(point.0);
+                } else if let Some((r, Action::Volume)) = app.hit(point) {
                     SetFocus(window);
                     SetCapture(window);
                     app.mouse = point;
@@ -1788,6 +1852,34 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     SetTimer(window, 3, 16, None);
                 } else {
                     return None;
+                }
+            }
+            WM_MOUSEMOVE | WM_LBUTTONUP if app.jog.active() => {
+                app.mouse = point;
+                app.jog_move(point, msg == WM_LBUTTONUP);
+                if msg == WM_LBUTTONUP {
+                    app.jog_cancel();
+                }
+                SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+                InvalidateRect(window, null(), 0);
+                return Some(0);
+            }
+            WM_CAPTURECHANGED | WM_CANCELMODE if app.jog.active() => app.jog_cancel(),
+            WM_MOUSEMOVE | WM_LBUTTONUP if app.transparency_drag.is_some() => {
+                app.mouse = point;
+                app.drag_transparency(point.0);
+                if msg == WM_LBUTTONUP {
+                    app.transparency_drag = None;
+                    ReleaseCapture();
+                }
+                SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+                InvalidateRect(window, null(), 0);
+                return Some(0);
+            }
+            WM_CAPTURECHANGED | WM_CANCELMODE if app.transparency_drag.is_some() => {
+                app.transparency_drag = None;
+                if msg == WM_CANCELMODE {
+                    ReleaseCapture();
                 }
             }
             WM_MOUSEMOVE if app.volume.drag.is_some() => {
@@ -1831,6 +1923,15 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             {
                 let direction = -((wp >> 16) as i16 as isize).signum();
                 app.queue.scroll = app.queue.scroll.saturating_add_signed(direction);
+            }
+            WM_MOUSEWHEEL
+                if app.mini && matches!(app.hit(app.mouse), Some((_, Action::Transparency))) =>
+            {
+                let step = ((wp >> 16) as i16).signum() as i32;
+                app.transparency = (app.transparency as i32 + step * 5)
+                    .clamp(0, volume::MAX_TRANSPARENCY as i32)
+                    as u32;
+                app.apply_transparency();
             }
             WM_MOUSEWHEEL
                 if app.mini || matches!(app.hit(app.mouse), Some((_, Action::Volume))) =>
@@ -1992,6 +2093,8 @@ pub fn run() {
         );
         SendMessageW(edit, EM_SETLIMITTEXT, 256, 0);
         let mut app = App::new(hwnd, edit);
+        let initialized =
+            RoInitialize(windows::Win32::System::WinRT::RO_INIT_SINGLETHREADED).is_ok();
         app.restoring = app.send(Command::Restore);
         STATE.with(|s| s.replace(Some((app, res))));
         SetTimer(hwnd, 1, 200, None);
@@ -2008,6 +2111,9 @@ pub fn run() {
             DispatchMessageW(&message);
         }
         STATE.with(|s| s.replace(None));
+        if initialized {
+            RoUninitialize();
+        }
         if !wc.hIconSm.is_null() {
             DestroyIcon(wc.hIconSm);
         }
@@ -2090,6 +2196,40 @@ mod tests {
             let scale = window_scale(hwnd, true);
             let expected = (scale.px(MINI.0), scale.px(MINI.1));
             assert_eq!(size(hwnd), expected);
+            let alpha = || {
+                let mut alpha = 0;
+                assert_ne!(
+                    GetLayeredWindowAttributes(hwnd, null_mut(), &mut alpha, null_mut()),
+                    0
+                );
+                alpha
+            };
+            assert_eq!(alpha(), 255);
+            app.transparency_drag = Some(Rect(30, 139, 90, 17));
+            app.drag_transparency(75);
+            assert_eq!(alpha(), 153);
+            app.drag_transparency(999);
+            assert_eq!(alpha(), 51);
+            app.drag_transparency(-50);
+            assert_eq!(alpha(), 255);
+            app.drag_transparency(75);
+            app.transparency_drag = None;
+            let mut bounds = RECT::default();
+            GetWindowRect(hwnd, &mut bounds);
+            assert_eq!(
+                (bounds.right - bounds.left, bounds.bottom - bounds.top),
+                expected
+            );
+            app.targets.push((Rect(10, 10, 60, 60), Action::Mini));
+            STATE.with(|s| s.replace(Some((app, Resources::default()))));
+            let hit = |x| {
+                let pt = ((bounds.left + scale.px(x)) as u16 as isize)
+                    | (((bounds.top + scale.px(30)) as isize) << 16);
+                SendMessageW(hwnd, WM_NCHITTEST, 0, pt)
+            };
+            assert_eq!(hit(30), HTCLIENT as isize);
+            assert_eq!(hit(300), HTCAPTION as isize);
+            let (mut app, _) = STATE.with(|s| s.replace(None)).unwrap();
             SetWindowPos(
                 hwnd,
                 null_mut(),
@@ -2101,7 +2241,7 @@ mod tests {
             );
             assert_eq!(size(hwnd), expected);
             assert_eq!(
-                GetWindowLongW(hwnd, GWL_STYLE) as u32 & (WS_THICKFRAME | WS_MAXIMIZEBOX),
+                GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_OVERLAPPEDWINDOW,
                 0
             );
             let mut limits = MINMAXINFO::default();
@@ -2112,6 +2252,11 @@ mod tests {
             assert_eq!(size(hwnd), expected);
             app.toggle_mini();
             assert_eq!(size(hwnd), before);
+            assert_eq!(GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_LAYERED, 0);
+            assert_eq!(
+                GetWindowLongW(hwnd, GWL_STYLE) as u32 & (WS_POPUP | WS_OVERLAPPEDWINDOW),
+                WS_OVERLAPPEDWINDOW
+            );
             assert_ne!(GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_THICKFRAME, 0);
             DestroyWindow(hwnd);
             UnregisterClassW(class.as_ptr(), instance);
@@ -2356,6 +2501,64 @@ mod tests {
         }
     }
     #[test]
+    fn minimized_player_processes_replies_and_media_keys() {
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                null(),
+                WS_MINIMIZE,
+                0,
+                0,
+                300,
+                100,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            assert_ne!(IsIconic(hwnd), 0);
+            let mut app = App::new(hwnd, null_mut());
+            let (tx, inbox) = mpsc::channel();
+            let (local, requests) = mpsc::sync_channel(8);
+            app.local = local;
+            app.inbox = inbox;
+            app.solo.mode = Mode::Off;
+            let (_events, rx) = mpsc::channel();
+            app.solo.rx = rx;
+            app.poll_pending = true;
+            tx.send((
+                false,
+                Command::Poll,
+                Ok(Reply::Player(Some(Player {
+                    playing: true,
+                    ..Default::default()
+                }))),
+                false,
+            ))
+            .unwrap();
+            STATE.with(|s| s.replace(Some((app, Resources::default()))));
+            event(hwnd, WM_TIMER, 1, 0);
+            STATE.with(|s| {
+                let state = s.borrow();
+                let app = &state.as_ref().unwrap().0;
+                assert!(app.player.as_ref().is_some_and(|p| p.playing));
+            });
+            event(hwnd, WM_HOTKEY, VK_MEDIA_NEXT_TRACK as usize, 0);
+            event(
+                hwnd,
+                keyboard::MEDIA_BUTTON,
+                windows_sys::Win32::System::SystemServices::APPCOMMAND_MEDIA_PAUSE as usize,
+                0,
+            );
+            let (mut app, _) = STATE.with(|s| s.replace(None)).unwrap();
+            app.media_keys.sync(hwnd, false, None);
+            DestroyWindow(hwnd);
+            assert!(matches!(requests.try_recv(), Ok(Command::Next)));
+            assert!(matches!(requests.try_recv(), Ok(Command::Toggle)));
+        }
+    }
+    #[test]
     fn media_keys_and_app_commands() {
         use keyboard::media_action;
         use windows_sys::Win32::System::SystemServices::*;
@@ -2437,7 +2640,7 @@ mod tests {
             }
             app.click((233, 37));
             assert_eq!(app.view, View::Settings);
-            let custom = Theme([0x24142a, 0xff8899, 0xffeeee, 0xff7733]);
+            let custom = Theme([0x24142a, 0xff8899, 0xffeeee, 0xff7733], MiniTheme::Classic);
             app.apply_theme(custom);
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
             GdiFlush();
@@ -2448,6 +2651,10 @@ mod tests {
                 assert_eq!(GetPixel(dc, 320, y), rgb(color));
             }
             assert_eq!(GetPixel(dc, 275, 80), rgb(custom.0[0]));
+            app.click((789, 101));
+            assert_eq!(app.theme, Theme(custom.0, MiniTheme::Dolphins));
+            app.click((670, 101));
+            assert_eq!(app.theme, custom);
             app.click((770, 414));
             assert_eq!(app.theme, Theme::default());
             app.click((191, 37));
@@ -2851,11 +3058,15 @@ mod tests {
             app.radio_start = Instant::now() - Duration::from_millis(550);
             Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
             assert!(matches!(app.hit((540, 132)), Some((_, Action::Mini))));
-            assert!(matches!(app.hit((79, 144)), Some((_, Action::Volume))));
-            assert_eq!(GetPixel(dc, 79, 140), rgb(0x39dfff));
+            assert!(matches!(app.hit((79, 130)), Some((_, Action::Volume))));
+            assert!(matches!(
+                app.hit((79, 147)),
+                Some((_, Action::Transparency))
+            ));
+            assert_eq!(GetPixel(dc, 70, 130), rgb(0x39dfff));
             app.apply_theme(custom);
             Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
-            assert_eq!(GetPixel(dc, 79, 140), rgb(custom.0[3]));
+            assert_eq!(GetPixel(dc, 70, 130), rgb(custom.0[3]));
             app.apply_theme(Theme::default());
             Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
             assert!(matches!(
@@ -2893,6 +3104,43 @@ mod tests {
             };
             assert_ne!(frame(0., true), frame(0.9, true));
             assert_eq!(frame(0., true), frame(0.9, false));
+            app.act(Action::MiniTheme(MiniTheme::Dolphins));
+            let mut dolphin_frame = |ms| {
+                app.player.as_mut().unwrap().position = ms;
+                Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
+                GdiFlush();
+                let data = std::slice::from_raw_parts(pixels.cast::<u32>(), 1044 * 697);
+                (41..91)
+                    .flat_map(|y| data[1044 * y + 372..1044 * y + 572].iter().copied())
+                    .collect::<Vec<_>>()
+            };
+            assert_ne!(dolphin_frame(78150), dolphin_frame(78500));
+            assert!(matches!(
+                app.hit((55, 63)),
+                Some((_, Action::Send(Command::Toggle)))
+            ));
+            assert!(matches!(app.hit((564, 140)), Some((_, Action::Mini))));
+            assert!(matches!(
+                app.hit((568, 35)),
+                Some((_, Action::Send(Command::Next)))
+            ));
+            assert!(matches!(
+                app.hit((568, 91)),
+                Some((_, Action::Send(Command::Previous)))
+            ));
+            assert!(matches!(app.hit((93, 131)), Some((_, Action::Volume))));
+            assert!(matches!(
+                app.hit((93, 148)),
+                Some((_, Action::Transparency))
+            ));
+            assert!(matches!(app.hit((300, 110)), Some((_, Action::Seek))));
+            if let Some(path) = std::env::var_os("SPOTIRUST_DOLPHINS_BGRA") {
+                std::fs::write(
+                    path,
+                    std::slice::from_raw_parts(pixels.cast::<u8>(), 1044 * 697 * 4),
+                )
+                .unwrap();
+            }
             for dpi in [120, 144, 168, 192, 240, 288] {
                 let scale = display_scale(dpi, true);
                 let (w, h) = (scale.px(MINI.0), scale.px(MINI.1));
@@ -2906,10 +3154,10 @@ mod tests {
                     c.scale = scale;
                     app.layout(c, MINI.0, MINI.1)
                 });
-                assert_eq!(GetPixel(dc, scale.px(79), scale.px(140)), rgb(0x39dfff));
-                assert_eq!(GetPixel(dc, w - 1, 0), rgb(0x78818c));
+                assert_eq!(GetPixel(dc, scale.px(79), scale.px(131)), rgb(0x39dfff));
+                assert_eq!(GetPixel(dc, 0, 0), rgb(0xe3ebef));
                 assert!(matches!(
-                    app.hit((scale.logical(w / 2), scale.logical(scale.px(98)))),
+                    app.hit((scale.logical(w / 2), scale.logical(scale.px(110)))),
                     Some((_, Action::Seek))
                 ));
                 if dpi == 192 {
@@ -2922,6 +3170,14 @@ mod tests {
                         .unwrap();
                     }
                 }
+                app.act(Action::MiniTheme(MiniTheme::Classic));
+                Canvas::paint(dc, w, h, &mut res, |c| {
+                    c.scale = scale;
+                    app.layout(c, MINI.0, MINI.1)
+                });
+                assert_eq!(GetPixel(dc, w - 1, 0), rgb(0x78818c));
+                assert!(matches!(app.hit((300, 98)), Some((_, Action::Seek))));
+                app.act(Action::MiniTheme(MiniTheme::Dolphins));
                 SelectObject(dc, bmp);
                 DeleteObject(scaled);
             }

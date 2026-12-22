@@ -168,6 +168,8 @@ enum Command {
     Save(SaveTrack),
     Poll,
     Toggle,
+    Pause,
+    ResumeAt(u32),
     Next,
     Previous,
     Seek(u32),

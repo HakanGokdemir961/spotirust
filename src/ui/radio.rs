@@ -1,9 +1,10 @@
+mod display;
 use super::layout::clock;
 use super::*;
-const ICE: u32 = 0xb9faff;
+pub(super) const ICE: u32 = 0xb9faff;
 use crate::theme::BLUE;
-const FAINT: u32 = 0x5294ad;
-const AMBER: u32 = 0xffb44c;
+pub(super) const FAINT: u32 = 0x5294ad;
+pub(super) const AMBER: u32 = 0xffb44c;
 
 fn metal(c: &Canvas, Rect(x, y, w, h): Rect, top: i32, bottom: i32) {
     for i in 0..h {
@@ -37,7 +38,10 @@ fn spectrum(c: &Canvas, r: Rect, levels: &spectrum::Levels) {
 }
 impl App {
     pub(super) fn radio(&mut self, c: &mut Canvas, w: i32, h: i32) {
-        let p = self.player.clone().unwrap_or_default();
+        let mut p = self.player.clone().unwrap_or_default();
+        if self.jog.active() {
+            p.playing = false;
+        }
         let t = self.radio_start.elapsed().as_secs_f32();
         let pos = p.progress(self.updated);
         let toggle = if self.player.is_none() && !self.connected && !self.solo.enabled() {
@@ -45,7 +49,10 @@ impl App {
         } else {
             Action::Send(Command::Toggle)
         };
-        let cy = h / 2;
+        if self.theme.1 == MiniTheme::Dolphins {
+            return self.dolphin_radio(c, &p, self.jog.preview(&p, pos), toggle);
+        }
+        let cy = 66;
         let cx = 67;
         let bottom = h - 45;
         // Brushed fascia and recessed blue display.
@@ -158,9 +165,10 @@ impl App {
             700,
             ICE,
         );
+        let area = Rect(split, 41 + mid, bars, 50);
         spectrum(
             c,
-            Rect(split, 41 + mid, bars, 50),
+            area,
             if p.playing {
                 &self.meter.levels
             } else {
@@ -219,12 +227,7 @@ impl App {
             24,
             if hot { AMBER } else { ICE },
         );
-        c.center(Rect(12, 9, 110, 16), "D E H   •   0 2", 11, 700, 0xb2bdcd);
-        if let Some(v) = p.volume {
-            self.volume_bar(c, Rect(18, h - 29, 98, 22), v, BLUE, 0x405569);
-        } else {
-            c.center(Rect(12, h - 27, 110, 16), "STEREO", 10, 700, FAINT);
-        }
+        self.mini_sliders(c, Rect(12, 122, 108, 34), p.volume);
         let pitch = (w - 135) / 6;
         let added = self.added();
         for (i, (label, icon, on, action)) in [
@@ -288,4 +291,218 @@ impl App {
             c.fill(Rect(r.0 + r.2 / 2 - 10, r.1 + 29, 20, 2), color);
         }
     }
+
+    fn dolphin_radio(&mut self, c: &mut Canvas, p: &Player, pos: u32, toggle: Action) {
+        // Silver faceplate, dark glass and a separate two-way track rocker.
+        metal(c, Rect(0, 0, 600, 162), 156, 58);
+        c.fill(Rect(0, 0, 600, 2), 0xe3ebef);
+        c.fill(Rect(0, 159, 600, 3), 0x1c2227);
+        c.round(Rect(5, 5, 590, 118), 12, 0xc7cfd4);
+        c.round(Rect(5, 4, 590, 117), 12, 0x080b10);
+        c.round(Rect(105, 7, 438, 112), 7, 0x323c46);
+        c.round(Rect(106, 8, 436, 110), 6, 0x010407);
+        c.dolphins(Rect(112, 10, 424, 106), pos);
+        let loaded = self.player.is_some();
+        let status = if let Some(direction) = self.jog.status() {
+            direction
+        } else if p.playing {
+            "PLAY"
+        } else if loaded {
+            "PAUSE"
+        } else {
+            "READY"
+        };
+        display::time(c, pos);
+        for (x, label, on) in [
+            (189, status, true),
+            (236, "RDM", p.shuffle),
+            (
+                271,
+                if p.repeat == Repeat::Track {
+                    "RPT1"
+                } else {
+                    "RPT"
+                },
+                p.repeat != Repeat::Off,
+            ),
+        ] {
+            let w = if x == 189 { 41 } else { 31 };
+            c.fill(Rect(x, 17, w, 15), if on { BLUE } else { 0x0b3049 });
+            display::line(
+                c,
+                Rect(x + (w - label.len() as i32 * 6) / 2 + 1, 21, w, 7),
+                label,
+                1,
+                0,
+                if on { 0x03121e } else { FAINT },
+            );
+        }
+        display::line(
+            c,
+            Rect(121, 42, 180, 14),
+            if loaded { &p.item.title } else { "SPOTIRUST" },
+            2,
+            pos,
+            ICE,
+        );
+        display::line(
+            c,
+            Rect(121, 65, 180, 14),
+            if loaded { &p.item.artist } else { "NO SIGNAL" },
+            2,
+            pos,
+            BLUE,
+        );
+        let next = self.queue.items.first().map_or_else(
+            || {
+                if self.queue_available() {
+                    self.queue.status()
+                } else {
+                    "—"
+                }
+            },
+            |i| i.title.as_str(),
+        );
+        c.fill(Rect(121, 86, 31, 12), 0x165571);
+        display::line(c, Rect(125, 89, 24, 7), "NEXT", 1, 0, ICE);
+        display::line(c, Rect(157, 89, 144, 7), next, 1, pos, BLUE);
+        let hot = p.item.duration > 0 && self.target(Rect(120, 98, 407, 17), Action::Seek);
+        let count = 82u64 * pos as u64 / p.item.duration.max(1) as u64;
+        for i in 0..82 {
+            c.fill(
+                Rect(120 + i * 5, 104, 3, 4),
+                if (i as u64) < count {
+                    if hot {
+                        AMBER
+                    } else {
+                        ICE
+                    }
+                } else {
+                    0x165571
+                },
+            );
+        }
+
+        // Turned aluminium centre, illuminated perimeter and volume markers.
+        let hot = self.target(Rect(31, 39, 48, 48), toggle) && !self.jog.active();
+        c.center(Rect(8, 5, 94, 16), "S P O T I R U S T", 10, 800, 0xe4ebf2);
+        for (r, color) in [
+            (42, 0x384657),
+            (40, 0x007acf),
+            (38, BLUE),
+            (35, 0x04080e),
+            (32, 0x646d79),
+        ] {
+            c.circle(55, 63, r, color);
+        }
+        for dy in -31i32..=31 {
+            let dx = ((961 - dy * dy) as f32).sqrt() as i32;
+            let value = (199 - dy * 2 + (dy % 2) * 7) as u32;
+            c.fill(Rect(55 - dx, 63 + dy, 2 * dx + 1, 1), value * 0x010101);
+        }
+        c.circle(55, 63, 25, 0x4a535f);
+        c.circle(55, 63, 24, 0x10151c);
+        c.circle(55, 63, 21, 0x222931);
+        c.icon(
+            Rect(35, 43, 40, 40),
+            if p.playing { "\u{e769}" } else { "\u{e768}" },
+            21,
+            if hot { AMBER } else { ICE },
+        );
+        self.jog.draw(c, jog::on_ring(self.mouse));
+        for i in 0..21 {
+            let a = (i as f32 - 10.) * 0.25;
+            c.circle(
+                55 + (39. * a.sin()).round() as i32,
+                63 - (39. * a.cos()).round() as i32,
+                2,
+                if i * 5 < p.volume.unwrap_or(0) {
+                    ICE
+                } else {
+                    0x114365
+                },
+            );
+        }
+        c.center(
+            Rect(8, 103, 94, 17),
+            &p.volume
+                .map_or_else(|| "STEREO".into(), |v| format!("VOL   {v:02}")),
+            11,
+            700,
+            BLUE,
+        );
+        c.round(Rect(7, 123, 134, 35), 7, 0x101820);
+        self.mini_sliders(c, Rect(11, 123, 126, 34), p.volume);
+        for (y, icon, cmd) in [
+            (10, "\u{e893}", Command::Next),
+            (66, "\u{e892}", Command::Previous),
+        ] {
+            let r = Rect(547, y, 43, 50);
+            let hot = self.target(r, Action::Send(cmd));
+            deck_key(c, r, hot);
+            c.icon(r, icon, 17, if hot { ICE } else { BLUE });
+        }
+        let added = self.added();
+        for (i, (label, on, action)) in [
+            ("RDM", p.shuffle, Action::Send(Command::Shuffle(!p.shuffle))),
+            (
+                if p.repeat == Repeat::Track {
+                    "RPT 1"
+                } else {
+                    "RPT"
+                },
+                p.repeat != Repeat::Off,
+                Action::Send(Command::Repeat(p.repeat.next())),
+            ),
+            (
+                if self.adding {
+                    "..."
+                } else if added {
+                    "SAVED"
+                } else {
+                    "+ SAVE"
+                },
+                added,
+                Action::AddTrack,
+            ),
+            ("DISP", false, Action::Mini),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = Rect(148 + i as i32 * 112, 125, 107, 31);
+            let hot = self.target(r, action);
+            deck_key(c, r, hot);
+            let color = if on {
+                AMBER
+            } else if hot {
+                ICE
+            } else {
+                BLUE
+            };
+            c.center(
+                Rect(r.0 + 3, r.1, 27, 30),
+                &(i + 1).to_string(),
+                11,
+                700,
+                0xa8b8c7,
+            );
+            c.fill(Rect(r.0 + 30, r.1 + 8, 1, 15), 0x080c12);
+            c.center(Rect(r.0 + 32, r.1, 70, 30), label, 12, 800, color);
+            c.fill(Rect(r.0 + 42, r.1 + 26, 48, 2), color);
+        }
+    }
+}
+
+fn deck_key(c: &Canvas, r: Rect, hot: bool) {
+    let Rect(x, y, w, h) = r;
+    c.round(r, 6, 0x04070a);
+    metal(
+        c,
+        Rect(x + 3, y + 2, w - 6, h - 5),
+        if hot { 103 } else { 67 },
+        16,
+    );
+    c.fill(Rect(x + 4, y + 2, w - 8, 1), 0xa5b1b9);
+    c.fill(Rect(x + 4, y + h - 3, w - 8, 1), 0x373f4b);
 }
