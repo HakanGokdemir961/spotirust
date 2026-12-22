@@ -190,6 +190,7 @@ impl Shelf {
 struct PlaylistStart {
     id: String,
     track: Option<String>,
+    ordered: bool,
     previous: Option<String>,
     expires: Instant,
 }
@@ -372,6 +373,11 @@ impl App {
         ) {
             self.pending_context = None;
         }
+        if matches!(cmd, Command::Shuffle(_) | Command::Pause | Command::Toggle) {
+            if let Some(start) = &mut self.track_origin {
+                start.ordered = false
+            }
+        }
         if self.offline.active() && self.local_command(&cmd) {
             return true;
         }
@@ -457,6 +463,7 @@ impl App {
                 self.track_origin = Some(PlaylistStart {
                     id,
                     track: None,
+                    ordered: false,
                     previous: self.player.as_ref().map(|p| p.item.uri.clone()),
                     expires: Instant::now() + Duration::from_secs(15),
                 });
@@ -502,12 +509,16 @@ impl App {
             .filter(|s| Instant::now() < s.expires)
         {
             let arrived = match &start.track {
-                Some(uri) => uri == &p.item.uri,
+                Some(uri) => uri == &p.item.uri && context.is_none_or(|id| id == start.id),
                 None => {
                     context == Some(start.id.as_str())
                         || (!p.item.uri.is_empty() && start.previous.as_ref() != Some(&p.item.uri))
                 }
             };
+            // Only change shuffle once the selected song actually starts.
+            if arrived && start.ordered && p.shuffle {
+                self.send(Command::Shuffle(false));
+            }
             if !arrived {
                 self.track_origin = Some(start);
             } else if p.context.is_empty()
@@ -1216,7 +1227,32 @@ impl App {
                 }
                 Ok(Reply::Refresh) => self.next_poll = now + Duration::from_millis(400),
                 Err(e) => {
-                    if matches!(cmd, Command::Play(_) | Command::PlayInList(..)) {
+                    if let Command::PlayInList(id, uri) = &cmd {
+                        if api::valid_id(id) {
+                            // Ignore late failures after a different selection or confirmed playback.
+                            let Some(start) = self.track_origin.as_ref().filter(|s| {
+                                s.id == *id && s.track.as_deref() == Some(uri.as_str())
+                            }) else {
+                                continue;
+                            };
+                            if self.solo.mode == Mode::Active
+                                && start.ordered
+                                && now < start.expires
+                                && !self.offline.active()
+                                && self
+                                    .solo
+                                    .tx
+                                    .try_send(Request::Control(Command::Play(uri.clone())))
+                                    .is_ok()
+                            {
+                                self.tell(
+                                    "Liste başlatılamadı. Soloist parçayı tek başına açıyor.",
+                                );
+                                continue;
+                            }
+                            self.track_origin = None;
+                        }
+                    } else if matches!(cmd, Command::Play(_)) {
                         self.track_origin = None;
                     }
                     if matches!(cmd, Command::Queue) {
@@ -1242,6 +1278,8 @@ impl App {
                         "Windows medya erişimini reddetti. Hesap sekmesinden Spotify Connect’i deneyebilirsin.".into()
                     } else if e.code().0 == 0x80004005u32 as i32 {
                         e.message()
+                    } else if matches!(cmd, Command::PlayInList(..)) {
+                        format!("Spotify listeyi başlatamadı (0x{:08X}).", e.code().0)
                     } else {
                         "İşlem başarısız. Spotify bağlantını kontrol et.".into()
                     };
@@ -1702,6 +1740,7 @@ impl App {
                     let origin = match &self.view {
                         View::Playlist(list) => Some(PlaylistStart {
                             track: Some(item.uri.clone()),
+                            ordered: true,
                             id: list.uri.clone(),
                             previous: None,
                             expires: Instant::now() + Duration::from_secs(15),
@@ -2900,6 +2939,41 @@ mod tests {
         app.act(Action::AddTrack);
         assert!(
             matches!(rx.try_iter().last(),Some(Command::Save(track)) if track.playlist.as_deref()==Some("heard"))
+        );
+    }
+    #[test]
+    fn ordered_play_waits_for_selected_song() {
+        let mut app = App::new(null_mut(), null_mut());
+        let (tx, rx) = mpsc::sync_channel(8);
+        app.connected = true;
+        app.web = tx;
+        app.view = View::Playlist(Item {
+            uri: "abc".into(),
+            ..Default::default()
+        });
+        let song = Item {
+            uri: "spotify:track:xyz".into(),
+            ..Default::default()
+        };
+        app.act(Action::Item(song.clone()));
+        assert!(matches!(rx.try_recv(), Ok(Command::PlayInList(..))));
+        let mut p = Player {
+            playing: true,
+            shuffle: true,
+            item: song,
+            context: "spotify:playlist:old".into(),
+            ..Default::default()
+        };
+        app.observe_playlist(&p);
+        assert!(!rx.try_iter().any(|cmd| matches!(cmd, Command::Shuffle(_))));
+        p.context = "spotify:playlist:abc".into();
+        app.observe_playlist(&p);
+        app.observe_playlist(&p);
+        assert_eq!(
+            rx.try_iter()
+                .filter(|cmd| matches!(cmd, Command::Shuffle(false)))
+                .count(),
+            1
         );
     }
     #[test]

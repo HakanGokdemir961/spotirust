@@ -378,6 +378,13 @@ impl Web {
         Ok(self.client.as_ref().unwrap())
     }
 
+    // Player commands acknowledge success with the HTTP status, not a JSON document.
+    fn acknowledged(method: &str, url: &str, status: i32) -> bool {
+        method != "GET"
+            && url.starts_with(&format!("{API}/me/player/"))
+            && (200..300).contains(&status)
+    }
+
     fn request(&mut self, method: &str, url: &str, body: Option<&str>) -> Result<Option<Json>> {
         if self.cooldown.is_some_and(|until| Instant::now() < until) {
             return Err(fail("Spotify istek sınırı. Biraz bekle."));
@@ -387,6 +394,9 @@ impl Web {
             if method != "GET" {
                 self.writes
                     .push((method.into(), url.into(), body.unwrap_or_default().into()));
+            }
+            if Self::acknowledged(method, url, status) {
+                return Ok(None);
             }
             return self.parse_response(url, status, &data);
         }
@@ -433,7 +443,7 @@ impl Web {
                 .max(1);
             self.cooldown = Some(Instant::now() + Duration::from_secs(seconds.into()));
         }
-        if status == 204 {
+        if status == 204 || Self::acknowledged(method, url, status) {
             return Ok(None);
         }
         let data =
@@ -1154,9 +1164,6 @@ impl Web {
                     None
                 };
                 let body = play_body(uri, list)?;
-                if list.is_some_and(valid_id) {
-                    self.api("PUT", "/me/player/shuffle?state=false", None)?;
-                }
                 self.api("PUT", "/me/player/play", Some(&body))?;
                 self.playing = true;
             }
@@ -1634,14 +1641,16 @@ mod session_tests {
             expires: Some(Instant::now() + Duration::from_secs(600)),
             ..Default::default()
         };
-        web.responses.extend((0..4).map(|_| (204, String::new())));
+        web.responses.push_back((200, "OK".into()));
+        web.responses.extend((0..2).map(|_| (204, String::new())));
         run(
             &mut web,
             Command::PlayInList("abc".into(), "spotify:track:xyz".into()),
         );
-        assert!(web.writes[0].1.ends_with("/shuffle?state=false"));
+        assert_eq!(web.writes.len(), 1);
+        assert!(web.writes[0].1.ends_with("/me/player/play"));
         assert_eq!(
-            web.writes[1].2,
+            web.writes[0].2,
             r#"{"context_uri":"spotify:playlist:abc","offset":{"uri":"spotify:track:xyz"}}"#
         );
         run(
@@ -1654,10 +1663,10 @@ mod session_tests {
                 },
             ),
         );
-        assert!(web.writes[2].1.ends_with("/playlists/target/items"));
+        assert!(web.writes[1].1.ends_with("/playlists/target/items"));
         run(&mut web, Command::DeleteList("abc".into()));
-        assert_eq!(web.writes[3].0, "DELETE");
-        assert!(web.writes[3]
+        assert_eq!(web.writes[2].0, "DELETE");
+        assert!(web.writes[2]
             .1
             .ends_with("library?uris=spotify%3Aplaylist%3Aabc"));
     }

@@ -1,5 +1,13 @@
 # Sürüm notları
 
+## v0.6.1
+
+### Listeden şarkı başlatma düzeltmesi
+
+- Seçilen şarkı önce liste içindeki konumuyla başlatılır. Karışık çalma açıksa seçilen parçanın başladığı doğrulandıktan sonra kapatılır. Böylece karışık çalma komutundaki bir hata oynatmayı engellemez.
+- Spotify’ın başarılı oynatıcı komutlarına verdiği boş veya metin biçimindeki yanıtlar artık JSON hatasına yol açmaz.
+- Spotify listeyi başlatamazsa etkin Soloist seçilen parçayı tek başına açmayı dener. Bu durumda liste sırası korunamayabilir ve ekranda bilgi verilir.
+
 ## v0.6.0
 
 ### Ayarlar
