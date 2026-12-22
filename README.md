@@ -180,3 +180,4 @@ Kişisel kullanıma yönelik bağımsız projedir. Spotify ile resmî bir bağla
 Developed with OpenAI Codex
 
 sa
+as
