@@ -44,9 +44,11 @@ pub enum Request {
     Control(Command),
 }
 pub enum Event {
+    Queued,
+    Queue(Vec<Item>),
     Mode(Mode),
     Saved(bool),
-    Player(Option<Player>),
+    Player(Option<Box<Player>>),
     Cover(String, Arc<[u8]>),
     Notice(String),
 }
@@ -245,7 +247,9 @@ impl Session {
         } else {
             socket.send(&protocol::command(&cmd, self.playing)?)?;
         }
-        self.refresh = Some(Instant::now() + Duration::from_millis(350));
+        if !matches!(cmd, Command::Queue) {
+            self.refresh = Some(Instant::now() + Duration::from_millis(350));
+        }
         Ok(())
     }
     fn tick(&mut self, tx: &Tx<Event>) -> Result<()> {
@@ -273,6 +277,12 @@ impl Session {
             };
             self.last_event = now;
             match update {
+                Update::Queued => {
+                    let _ = tx.send(Event::Queued);
+                }
+                Update::Queue(items) => {
+                    let _ = tx.send(Event::Queue(items));
+                }
                 Update::Auth(false, _) => {
                     self.change(Mode::Pairing, tx);
                     self.playing = false;
@@ -299,7 +309,7 @@ impl Session {
                     {
                         self.art = url.to_owned()
                     }
-                    let _ = tx.send(Event::Player(player));
+                    let _ = tx.send(Event::Player(player.map(Box::new)));
                 }
                 Update::Changed => {
                     if self.mode.paired() {

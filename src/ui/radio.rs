@@ -1,7 +1,7 @@
 use super::layout::clock;
 use super::*;
 const ICE: u32 = 0xb9faff;
-const BLUE: u32 = 0x39dfff;
+use crate::theme::BLUE;
 const FAINT: u32 = 0x5294ad;
 const AMBER: u32 = 0xffb44c;
 
@@ -69,12 +69,22 @@ impl App {
         let mid = (bottom - 116) / 2;
         let bars = (width / 3).min(180);
         let split = right - bars;
-        c.logo(left, 18, 16);
+        let next = self.queue.items.first();
+        c.text(Rect(left, 18, 61, 17), "SIRADA", 12, 800, BLUE);
         c.text(
-            Rect(left + 21, 19, width - 166, 16),
-            "S P O T I R U S T",
-            12,
-            800,
+            Rect(left + 58, 18, width - 208, 17),
+            next.map_or_else(
+                || {
+                    if self.queue_available() {
+                        self.queue.status()
+                    } else {
+                        "—"
+                    }
+                },
+                |item| item.title.as_str(),
+            ),
+            13,
+            700,
             ICE,
         );
         c.center(
@@ -215,7 +225,8 @@ impl App {
         } else {
             c.center(Rect(12, h - 27, 110, 16), "STEREO", 10, 700, FAINT);
         }
-        let pitch = (w - 135) / 5;
+        let pitch = (w - 135) / 6;
+        let added = self.added();
         for (i, (label, icon, on, action)) in [
             ("", "\u{e892}", false, Action::Send(Command::Previous)),
             ("", "\u{e893}", false, Action::Send(Command::Next)),
@@ -234,6 +245,18 @@ impl App {
                 "",
                 p.repeat != Repeat::Off,
                 Action::Send(Command::Repeat(p.repeat.next())),
+            ),
+            (
+                "",
+                if self.adding {
+                    "\u{e712}"
+                } else if added {
+                    "\u{e73e}"
+                } else {
+                    "\u{e710}"
+                },
+                added,
+                Action::AddTrack,
             ),
             ("", "\u{e740}", false, Action::Mini),
         ]

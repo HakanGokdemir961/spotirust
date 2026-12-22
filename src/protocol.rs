@@ -94,6 +94,14 @@ pub fn repeat_commands(mode: Repeat) -> [String; 2] {
 }
 pub fn command(cmd: &Command, playing: bool) -> Result<String> {
     let (name, fields) = match cmd {
+        Command::Queue => ("get_queue", r#","limit":20"#.to_owned()),
+        Command::Enqueue(uri)
+            if uri
+                .strip_prefix("spotify:track:")
+                .is_some_and(crate::api::valid_id) =>
+        {
+            ("add_to_queue", format!(r#","uri":"{uri}""#))
+        }
         Command::Toggle => (if playing { "pause" } else { "play" }, String::new()),
         Command::Previous => ("skip_prev", String::new()),
         Command::Next => ("skip_next", String::new()),
@@ -132,18 +140,37 @@ fn song(json: &Json) -> Option<Player> {
         return None;
     }
     let details = nested(&entity, "decorations")?;
-    let artist = details
+    let artists = details
         .GetNamedArray(&"creators".into())
         .ok()
         .map(|rows| {
             (0..rows.Size().unwrap_or(0))
-                .filter_map(|n| name(&nested(&rows.GetObjectAt(n).ok()?, "entity")?))
+                .filter_map(|n| {
+                    let artist = nested(&rows.GetObjectAt(n).ok()?, "entity")?;
+                    let id = text(&artist, "uri")
+                        .strip_prefix("spotify:artist:")
+                        .unwrap_or_default()
+                        .to_owned();
+                    Some((id, name(&artist)?))
+                })
                 .collect::<Vec<_>>()
-                .join(", ")
         })
         .unwrap_or_default();
-    let album = nested(&details, "parent.entity")
-        .and_then(|e| name(&e))
+    let artist = artists
+        .iter()
+        .map(|(_, n)| n.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let parent = nested(&details, "parent.entity");
+    let album = parent.as_ref().and_then(name).unwrap_or_default();
+    let album_id = parent
+        .as_ref()
+        .map(|a| {
+            text(a, "uri")
+                .strip_prefix("spotify:album:")
+                .unwrap_or_default()
+                .to_owned()
+        })
         .unwrap_or_default();
     let art = nested(&details, "visual_identity")
         .and_then(|vis| vis.GetNamedArray(&"cover".into()).ok())
@@ -206,6 +233,8 @@ fn song(json: &Json) -> Option<Player> {
             art,
             uri,
             duration,
+            artists,
+            album_id,
         },
         position,
         playing,
@@ -216,6 +245,8 @@ fn song(json: &Json) -> Option<Player> {
 }
 
 pub enum Update {
+    Queued,
+    Queue(Vec<Item>),
     Auth(bool, bool),
     Playback(Option<Box<Player>>, bool),
     Changed,
@@ -226,6 +257,19 @@ pub fn parse(line: &HSTRING) -> Result<Update> {
     let data = Json::Parse(line)?;
     let active = || data.GetNamedBoolean(&"is_active".into()).unwrap_or(false);
     Ok(match text(&data, "type").as_str() {
+        "command_result" if text(&data, "command") == "add_to_queue" => Update::Queued,
+        "queue_changed" => {
+            let upcoming = data.GetNamedArray(&"upcoming".into())?;
+            let mut items = Vec::new();
+            for i in 0..upcoming.Size()? {
+                if let Ok(row) = upcoming.GetObjectAt(i) {
+                    if let Some(player) = song(&row) {
+                        items.push(player.item);
+                    }
+                }
+            }
+            Update::Queue(items)
+        }
         "auth_state" => Update::Auth(data.GetNamedBoolean(&"logged_in".into())?, active()),
         "playback_state" => Update::Playback(song(&data).map(Box::new), active()),
         "track_changed" | "playback_changed" | "volume_changed" | "device_changed"
@@ -270,6 +314,28 @@ mod tests {
         assert!(command(&Command::Play("bad".into()), false).is_err());
     }
     #[test]
+    fn soloist_queue_commands_and_upcoming_items() {
+        assert!(command(&Command::Enqueue("spotify:album:abc".into()), false).is_err());
+        let cmd = command(&Command::Enqueue("spotify:track:abc".into()), true).unwrap();
+        assert_eq!(
+            cmd,
+            r#"{"type":"command","command":"add_to_queue","uri":"spotify:track:abc"}"#
+        );
+        assert_eq!(
+            command(&Command::Queue, false).unwrap(),
+            r#"{"type":"command","command":"get_queue","limit":20}"#
+        );
+        let msg = r#"{"type":"queue_changed","previous":[{}],"upcoming":[
+            {"item":{"uri":"spotify:track:a","decorations":{"identity":{"name":"Ada"}}}},
+            {"item":{"uri":"spotify:track:b","decorations":{"identity":{"name":"Deniz"}}}}
+        ]}"#;
+        let Update::Queue(items) = parse(&msg.into()).unwrap() else {
+            panic!()
+        };
+        assert_eq!(items[0].title, "Ada");
+        assert_eq!(items[1].title, "Deniz");
+    }
+    #[test]
     fn playback_modes() {
         assert_eq!(Repeat::Off.next(), Repeat::Context);
         assert_eq!(Repeat::Context.next(), Repeat::Track);
@@ -307,7 +373,7 @@ mod tests {
             r#""volume":45"#,
             r#""volume":45,"options":{"shuffle":true,"repeat":"track"}"#,
         );
-        let Update::Playback(Some(p), true) = parse(&data.into()).unwrap() else {
+        let Update::Playback(Some(p), true) = parse(&data.as_str().into()).unwrap() else {
             panic!()
         };
         assert!(p.shuffle);
@@ -315,6 +381,20 @@ mod tests {
         assert_eq!(p.item.title, "Kıyı");
         assert_eq!(p.item.artist, "A");
         assert_eq!(p.item.album, "Ada");
+        let with_ids = data
+            .replace(
+                r#""creators":[{"entity":{"decorations""#,
+                r#""creators":[{"entity":{"uri":"spotify:artist:abc","decorations""#,
+            )
+            .replace(
+                r#""parent":{"entity":{"decorations""#,
+                r#""parent":{"entity":{"uri":"spotify:album:rec","decorations""#,
+            );
+        let Update::Playback(Some(linked), true) = parse(&with_ids.into()).unwrap() else {
+            panic!()
+        };
+        assert_eq!(linked.item.album_id, "rec");
+        assert_eq!(linked.item.artists[0].0, "abc");
         assert_eq!(p.position, 12345);
         assert_eq!(p.volume, Some(45));
         assert!(!p.playing);

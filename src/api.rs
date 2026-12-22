@@ -1,4 +1,5 @@
 //! Spotify Web API. Network work and credentials stay on a dedicated worker.
+use crate::Kind;
 use crate::{auth, fail, Command, Item, Page, Player, Repeat, Reply, Result, View};
 use std::{
     sync::{
@@ -69,6 +70,12 @@ impl Session {
 
 #[derive(Default)]
 pub struct Web {
+    access_denied: Option<bool>,
+    granted: Option<String>,
+    scope_denied: bool,
+    user_id: String,
+    #[cfg(test)]
+    writes: Vec<(String, String, String)>,
     can_read_recent: bool,
     client: Option<HttpClient>,
     session: Session,
@@ -115,27 +122,40 @@ fn image_url(row: &Json, target: u32) -> String {
         .map(|(_, url)| url)
         .unwrap_or_default()
 }
+fn credits(obj: &Json) -> Vec<(String, String)> {
+    let Ok(artists) = obj.GetNamedArray(&"artists".into()) else {
+        return vec![];
+    };
+    (0..artists.Size().unwrap_or_default())
+        .filter_map(|i| artists.GetObjectAt(i).ok())
+        .map(|a| (string(&a, "id"), string(&a, "name")))
+        .filter(|(_, name)| !name.is_empty())
+        .collect()
+}
+fn names(artists: &[(String, String)]) -> String {
+    artists
+        .iter()
+        .map(|(_, n)| n.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 fn track(obj: &Json) -> Option<Item> {
     let id = string(obj, "id");
     if !valid_id(&id) || string(obj, "type") != "track" {
         return None;
     }
-    let artists = obj.GetNamedArray(&"artists".into()).ok()?;
-    let artist = (0..artists.Size().ok()?)
-        .filter_map(|n| artists.GetObjectAt(n).ok())
-        .map(|a| string(&a, "name"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let album = obj.GetNamedObject(&"album".into()).ok()?;
+    let artists = credits(obj);
+    let album = obj.GetNamedObject(&"album".into()).ok();
     let art = album
-        .GetNamedArray(&"images".into())
-        .and_then(|a| a.GetObjectAt(0))
-        .map(|img| string(&img, "url"))
+        .as_ref()
+        .map(|a| image_url(a, 300))
         .unwrap_or_default();
     Some(Item {
         title: string(obj, "name"),
-        artist,
-        album: string(&album, "name"),
+        artist: names(&artists),
+        artists,
+        album_id: album.as_ref().map(|a| string(a, "id")).unwrap_or_default(),
+        album: album.map(|a| string(&a, "name")).unwrap_or_default(),
         duration: number(obj, "duration_ms"),
         uri: format!("spotify:track:{id}"),
         art,
@@ -183,12 +203,73 @@ fn recent_ids(data: &Json) -> Vec<String> {
     }
     ids
 }
+fn catalog(row: &Json, kind: Kind) -> Option<Item> {
+    match kind {
+        Kind::Track => track(row),
+        Kind::Playlist => playlist(row),
+        Kind::Artist | Kind::Album => {
+            let id = string(row, "id");
+            if !valid_id(&id) {
+                return None;
+            }
+            let artists = credits(row);
+            Some(Item {
+                uri: format!("spotify:{}:{id}", kind.key()),
+                title: string(row, "name"),
+                artist: if kind == Kind::Artist {
+                    "Sanatçı".into()
+                } else {
+                    names(&artists)
+                },
+                album: if kind == Kind::Album {
+                    string(row, "release_date").chars().take(4).collect()
+                } else {
+                    String::new()
+                },
+                art: image_url(row, 160),
+                artists,
+                ..Default::default()
+            })
+        }
+        Kind::All => None,
+    }
+}
+fn search_page(obj: &Json, kind: Kind) -> Result<Page> {
+    let mut items = Vec::new();
+    let mut more = false;
+    let mut found = false;
+    for k in [Kind::Track, Kind::Artist, Kind::Album, Kind::Playlist] {
+        if kind != Kind::All && kind != k {
+            continue;
+        }
+        let Ok(data) = obj.GetNamedObject(&format!("{}s", k.key()).as_str().into()) else {
+            continue;
+        };
+        found = true;
+        let rows = data.GetNamedArray(&"items".into())?;
+        more |= !string(&data, "next").is_empty();
+        for i in 0..rows.Size()? {
+            if let Ok(row) = rows.GetObjectAt(i) {
+                if let Some(item) = catalog(&row, k) {
+                    items.push((i, item))
+                }
+            }
+        }
+    }
+    if !found {
+        return Err(fail("Spotify arama sonuçlarını döndürmedi."));
+    }
+    items.sort_by_key(|(i, _)| *i);
+    Ok(Page {
+        items: items.into_iter().map(|(_, v)| v).collect(),
+        more,
+    })
+}
 fn page(obj: &Json, view: &View) -> Result<Page> {
-    let data = if matches!(view, View::Search(_)) {
-        obj.GetNamedObject(&"tracks".into())?
-    } else {
-        obj.clone()
-    };
+    if let View::Search(_, kind) = view {
+        return search_page(obj, *kind);
+    }
+    let data = obj;
     let list = data.GetNamedArray(&"items".into())?;
     let mut items = Vec::new();
     for n in 0..list.Size()? {
@@ -197,12 +278,23 @@ fn page(obj: &Json, view: &View) -> Result<Page> {
         };
         if matches!(view, View::Lists) {
             items.extend(playlist(&row));
+        } else if matches!(view, View::Artist(_)) {
+            items.extend(catalog(&row, Kind::Album));
         } else {
             let inner = row
                 .GetNamedObject(&"item".into())
                 .or_else(|_| row.GetNamedObject(&"track".into()))
                 .unwrap_or(row);
             if let Some(mut song) = track(&inner) {
+                if let View::Album(album) = view {
+                    song.album_id = album
+                        .uri
+                        .strip_prefix("spotify:album:")
+                        .unwrap_or_default()
+                        .into();
+                    song.album.clone_from(&album.title);
+                    song.art.clone_from(&album.art);
+                }
                 if matches!(view, View::Playlist(_)) {
                     if let Ok(album) = inner.GetNamedObject(&"album".into()) {
                         song.art = image_url(&album, 42);
@@ -214,10 +306,13 @@ fn page(obj: &Json, view: &View) -> Result<Page> {
     }
     Ok(Page {
         items,
-        more: !string(&data, "next").is_empty(),
+        more: !string(data, "next").is_empty(),
     })
 }
 fn play_body(uri: &str, list: Option<&str>) -> Result<String> {
+    if uri.strip_prefix("spotify:album:").is_some_and(valid_id) {
+        return Ok(format!(r#"{{"context_uri":"{uri}"}}"#));
+    }
     if let Some(id) = uri
         .strip_prefix("spotify:playlist:")
         .filter(|s| valid_id(s))
@@ -228,6 +323,9 @@ fn play_body(uri: &str, list: Option<&str>) -> Result<String> {
         return Err(fail("Geçersiz şarkı."));
     }
     match list {
+        Some(context) if context.strip_prefix("spotify:album:").is_some_and(valid_id) => Ok(
+            format!(r#"{{"context_uri":"{context}","offset":{{"uri":"{uri}"}}}}"#),
+        ),
         Some(id) if valid_id(id) => Ok(format!(
             r#"{{"context_uri":"spotify:playlist:{id}","offset":{{"uri":"{uri}"}}}}"#
         )),
@@ -238,7 +336,21 @@ fn play_body(uri: &str, list: Option<&str>) -> Result<String> {
 fn route(view: &View, offset: u32) -> Result<String> {
     let suffix = format!("limit={LIMIT}&offset={offset}");
     Ok(match view {
-        View::Search(q) => format!("/search?type=track&q={}&{suffix}", auth::encode(q)?),
+        View::Search(q, k) => format!("/search?type={}&q={}&{suffix}", k.key(), auth::encode(q)?),
+        View::Artist(a) => format!(
+            "/artists/{}/albums?{suffix}",
+            a.uri
+                .strip_prefix("spotify:artist:")
+                .filter(|s| valid_id(s))
+                .ok_or_else(|| fail("Sanatçı bulunamadı."))?
+        ),
+        View::Album(a) => format!(
+            "/albums/{}/tracks?{suffix}",
+            a.uri
+                .strip_prefix("spotify:album:")
+                .filter(|s| valid_id(s))
+                .ok_or_else(|| fail("Albüm bulunamadı."))?
+        ),
         View::Liked => format!("/me/tracks?{suffix}"),
         View::Lists => format!("/me/playlists?{suffix}"),
         View::Playlist(item) if valid_id(&item.uri) => {
@@ -271,6 +383,10 @@ impl Web {
         }
         #[cfg(test)]
         if let Some((status, data)) = self.responses.pop_front() {
+            if method != "GET" {
+                self.writes
+                    .push((method.into(), url.into(), body.unwrap_or_default().into()));
+            }
             return self.parse_response(url, status, &data);
         }
         let uri = Uri::CreateUri(&url.into())?;
@@ -317,11 +433,12 @@ impl Web {
         if status == 204 {
             return Ok(None);
         }
-        let data = if (200..300).contains(&status) || (url == TOKEN && status == 400) {
-            response.Content()?.ReadAsStringAsync()?.join()?.to_string()
-        } else {
-            String::new()
-        };
+        let data =
+            if (200..300).contains(&status) || status == 403 || (url == TOKEN && status == 400) {
+                response.Content()?.ReadAsStringAsync()?.join()?.to_string()
+            } else {
+                String::new()
+            };
         self.parse_response(url, status, &data)
     }
 
@@ -341,6 +458,24 @@ impl Web {
                 self.expires = None;
                 Err(fail("Oturum yenilenemedi. Hesabını yeniden bağla."))
             }
+            403 if url == format!("{API}/me")
+                || url.starts_with(&format!("{API}/me/playlists?")) =>
+            {
+                self.access_denied = Some(
+                    data.to_ascii_lowercase()
+                        .contains("user may not be registered"),
+                );
+                Err(fail("Spotify kitaplığa erişimi reddetti (403)."))
+            }
+            403 if url.contains("/me/library?") || url.ends_with("/items") => {
+                self.scope_denied =
+                    data.to_ascii_lowercase().contains("scope") || self.granted.is_none();
+                Err(fail(if url.ends_with("/items") {
+                    "Spotify bu listeye eklemeyi reddetti (403)."
+                } else {
+                    "Spotify Beğenilenler’e eklemeyi reddetti (403)."
+                }))
+            }
             403 => Err(fail(
                 "Erişim reddedildi. Premium ve uygulama izinlerini kontrol et.",
             )),
@@ -356,6 +491,13 @@ impl Web {
     }
 
     fn exchange(&mut self, form: &str) -> Result<()> {
+        if self.receive_token(form)? {
+            self.persist();
+        }
+        Ok(())
+    }
+
+    fn receive_token(&mut self, form: &str) -> Result<bool> {
         let json = self
             .request("POST", TOKEN, Some(form))?
             .ok_or_else(|| fail("Giriş yanıtı alınamadı."))?;
@@ -365,19 +507,20 @@ impl Web {
         }
         self.access = access;
         if let Ok(scope) = json.GetNamedString(&"scope".into()) {
+            self.granted = Some(scope.to_string());
             self.can_read_recent = scope
                 .to_string()
                 .split_whitespace()
                 .any(|s| s == "user-read-recently-played");
         }
         let refresh = string(&json, "refresh_token");
-        if !refresh.is_empty() {
+        let refreshed = !refresh.is_empty();
+        if refreshed {
             self.session.refresh = refresh;
-            self.persist();
         }
         let seconds = number(&json, "expires_in").saturating_sub(60);
         self.expires = Some(Instant::now() + Duration::from_secs(seconds.into()));
-        Ok(())
+        Ok(refreshed)
     }
 
     fn persist(&mut self) {
@@ -386,7 +529,11 @@ impl Web {
     }
 
     fn connected(&mut self) -> Reply {
+        self.user_id.clear();
+        let mut photo = String::new();
         if let Ok(Some(profile)) = self.request("GET", &format!("{API}/me"), None) {
+            self.user_id = string(&profile, "id");
+            photo = image_url(&profile, 180);
             let name = ["display_name", "account_id", "id"]
                 .iter()
                 .map(|k| string(&profile, k))
@@ -403,6 +550,7 @@ impl Web {
             self.session.name.clone(),
             self.session.recent.clone(),
             self.can_read_recent,
+            photo,
         )
     }
 
@@ -501,6 +649,7 @@ impl Web {
     }
 
     pub fn handle(&mut self, cmd: &Command, cancel: &AtomicBool) -> Result<Reply> {
+        self.access_denied = None;
         let result = self.execute(cmd, cancel);
         if self.revoked {
             let id = std::mem::take(&mut self.session.id);
@@ -508,11 +657,135 @@ impl Web {
             crate::vault::forget()?;
             return Ok(Reply::Expired(id));
         }
+        if let Some(registration) = self.access_denied.take() {
+            return Ok(Reply::AccessDenied { registration });
+        }
         result
+    }
+
+    fn missing(&self, scope: &str) -> bool {
+        self.granted
+            .as_ref()
+            .is_some_and(|s| !s.split_whitespace().any(|v| v == scope))
+    }
+
+    fn renew(&mut self, cancel: &AtomicBool) -> Result<()> {
+        if self.user_id.is_empty() {
+            let me = self
+                .api("GET", "/me", None)?
+                .ok_or_else(|| fail("Hesap doğrulanamadı."))?;
+            self.user_id = string(&me, "id");
+        }
+        if self.user_id.is_empty() {
+            return Err(fail("Hesap doğrulanamadı."));
+        }
+        let form = auth::authorize(&self.session.id, cancel, true)?;
+        let mut candidate = Web::default();
+        if !candidate.receive_token(&form)? {
+            return Err(fail("Yeni oturum alınamadı."));
+        }
+        self.accept_renewal(candidate, cancel)
+    }
+
+    fn accept_renewal(&mut self, mut candidate: Web, cancel: &AtomicBool) -> Result<()> {
+        let me = candidate
+            .api("GET", "/me", None)?
+            .ok_or_else(|| fail("Hesap doğrulanamadı."))?;
+        if self.user_id.is_empty() || string(&me, "id") != self.user_id {
+            return Err(fail(
+                "Farklı hesap seçildi. Bağlı Spotify hesabınla onayla.",
+            ));
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(fail("İzin yenileme iptal edildi."));
+        }
+        self.access = candidate.access;
+        self.expires = candidate.expires;
+        self.granted = candidate.granted;
+        self.can_read_recent = candidate.can_read_recent;
+        self.session.refresh = candidate.session.refresh;
+        self.persist();
+        Ok(())
+    }
+
+    fn save_track(&mut self, track: &crate::SaveTrack) -> Result<Reply> {
+        let uri = &track.uri;
+        if !uri.strip_prefix("spotify:track:").is_some_and(valid_id) {
+            return Err(fail("Yalnızca Spotify şarkıları eklenebilir."));
+        }
+        self.ensure_access()?;
+        if let Some(id) = &track.playlist {
+            if !valid_id(id) {
+                return Err(fail("Liste kimliği geçersiz."));
+            }
+            if self.user_id.is_empty() {
+                let me = self
+                    .api("GET", "/me", None)?
+                    .ok_or_else(|| fail("Hesap bulunamadı."))?;
+                self.user_id = string(&me, "id");
+            }
+            let list = self
+                .api(
+                    "GET",
+                    &format!("/playlists/{id}?fields=id,name,owner,public"),
+                    None,
+                )?
+                .ok_or_else(|| fail("Son liste bulunamadı."))?;
+            let owner = list
+                .GetNamedObject(&"owner".into())
+                .map(|o| string(&o, "id"))
+                .unwrap_or_default();
+            if self.user_id.is_empty() || owner.is_empty() || string(&list, "id") != *id {
+                return Err(fail("Liste sahibi doğrulanamadı. Şarkı eklenmedi."));
+            }
+            if owner == self.user_id {
+                let public = list.GetNamedBoolean(&"public".into()).ok();
+                let private_missing = self.missing("playlist-modify-private");
+                let public_missing = self.missing("playlist-modify-public");
+                if (public != Some(false) && public_missing)
+                    || (public != Some(true) && private_missing)
+                {
+                    return Ok(Reply::NeedPermission);
+                }
+                let body = format!(r#"{{"uris":["{uri}"]}}"#);
+                self.api("POST", &format!("/playlists/{id}/items"), Some(&body))?;
+                return Ok(Reply::Added(Some(string(&list, "name"))));
+            }
+        }
+        if self.missing("user-library-modify") {
+            return Ok(Reply::NeedPermission);
+        }
+        self.api(
+            "PUT",
+            &format!("/me/library?uris={}", auth::encode(uri)?),
+            None,
+        )?;
+        Ok(Reply::Added(None))
     }
 
     fn execute(&mut self, cmd: &Command, cancel: &AtomicBool) -> Result<Reply> {
         match cmd {
+            Command::Save(track) => {
+                self.scope_denied = false;
+                let result = self.save_track(track);
+                return if self.scope_denied {
+                    Ok(Reply::NeedPermission)
+                } else {
+                    result
+                };
+            }
+            Command::Renew(pending) => {
+                self.renew(cancel)?;
+                if let Some(track) = pending {
+                    return match self.save_track(track)? {
+                        Reply::NeedPermission => {
+                            Err(fail("Spotify ekleme iznini vermedi. Şarkı eklenmedi."))
+                        }
+                        other => Ok(other),
+                    };
+                }
+                return Ok(Reply::Renewed);
+            }
             Command::Restore => {
                 if self.session.refresh.is_empty() {
                     let Some(session) = crate::vault::read(Session::decode)? else {
@@ -528,7 +801,7 @@ impl Web {
                 return Ok(self.connected());
             }
             Command::Login(id) => {
-                let form = auth::authorize(id, cancel)?;
+                let form = auth::authorize(id, cancel, false)?;
                 if cancel.load(Ordering::Relaxed) {
                     return Err(fail("Giriş iptal edildi."));
                 }
@@ -537,6 +810,7 @@ impl Web {
                     ..Default::default()
                 };
                 self.saved = false;
+                self.granted = None;
                 self.exchange(&form)?;
                 crate::vault::remember_client(id);
                 return Ok(self.connected());
@@ -545,6 +819,43 @@ impl Web {
                 crate::vault::forget()?;
                 *self = Self::default();
                 return Ok(Reply::Disconnected);
+            }
+            Command::Enqueue(uri) => {
+                if !uri.strip_prefix("spotify:track:").is_some_and(valid_id) {
+                    return Err(fail("Sıraya yalnızca Spotify şarkısı eklenebilir."));
+                }
+                self.api(
+                    "POST",
+                    &format!("/me/player/queue?uri={}", auth::encode(uri)?),
+                    None,
+                )?;
+                return Ok(Reply::Queued);
+            }
+            Command::Queue => {
+                let Some(data) = self.api("GET", "/me/player/queue", None)? else {
+                    return Ok(Reply::Queue(Vec::new()));
+                };
+                let rows = data.GetNamedArray(&"queue".into())?;
+                let mut items = Vec::new();
+                for i in 0..rows.Size()? {
+                    let Ok(row) = rows.GetObjectAt(i) else {
+                        continue;
+                    };
+                    if let Some(mut item) = track(&row) {
+                        if let Ok(album) = row.GetNamedObject(&"album".into()) {
+                            item.art = image_url(&album, 42);
+                        }
+                        items.push(item);
+                    } else if !string(&row, "name").is_empty() {
+                        items.push(Item {
+                            title: string(&row, "name"),
+                            uri: string(&row, "uri"),
+                            art: image_url(&row, 42),
+                            ..Default::default()
+                        });
+                    }
+                }
+                return Ok(Reply::Queue(items));
             }
             Command::Poll => {
                 let player = self.poll()?;
@@ -561,11 +872,15 @@ impl Web {
                 return Ok(Reply::Stored);
             }
             Command::Recent if self.can_read_recent => {
-                let mut ids = self
+                let data = self
                     .api("GET", "/me/player/recently-played?limit=50", None)
                     .ok()
-                    .flatten()
-                    .map(|data| recent_ids(&data))
+                    .flatten();
+                let mut ids = data.as_ref().map(recent_ids).unwrap_or_default();
+                let songs = data
+                    .as_ref()
+                    .and_then(|d| page(d, &View::Liked).ok())
+                    .map(|p| p.items)
                     .unwrap_or_default();
                 for id in &self.session.recent {
                     if ids.len() == 8 {
@@ -579,7 +894,42 @@ impl Web {
                     self.session.recent.clone_from(&ids);
                     self.persist();
                 }
-                return Ok(Reply::Recent(ids));
+                return Ok(Reply::Recent(ids, songs));
+            }
+            Command::ArtistInfo(uri, name) => {
+                let artist = if let Some(id) = uri
+                    .strip_prefix("spotify:artist:")
+                    .filter(|id| valid_id(id))
+                {
+                    self.api("GET", &format!("/artists/{id}"), None)?
+                        .and_then(|row| catalog(&row, Kind::Artist))
+                        .filter(|a| a.uri == *uri)
+                } else if uri.is_empty() && !name.trim().is_empty() {
+                    let search = View::Search(name.clone(), Kind::Artist);
+                    let data = self
+                        .api("GET", &route(&search, 0)?, None)?
+                        .ok_or_else(|| fail("Sanatçı bulunamadı."))?;
+                    let key = name.trim().to_lowercase();
+                    let mut exact = page(&data, &search)?
+                        .items
+                        .into_iter()
+                        .filter(|a| a.title.trim().to_lowercase() == key);
+                    let first = exact.next();
+                    first.filter(|_| exact.next().is_none())
+                } else {
+                    None
+                };
+                return Ok(Reply::ArtistInfo(artist));
+            }
+            Command::TrackInfo(id) => {
+                if !valid_id(id) {
+                    return Err(fail("Geçersiz şarkı."));
+                }
+                let song = self
+                    .api("GET", &format!("/tracks/{id}"), None)?
+                    .and_then(|row| track(&row))
+                    .ok_or_else(|| fail("Şarkı bilgileri alınamadı."))?;
+                return Ok(Reply::TrackInfo(song));
             }
             Command::PlaylistInfo(id) if valid_id(id) => {
                 let item = self
@@ -662,7 +1012,7 @@ mod tests {
     const SONG: &str = r#"{"type":"track","name":"Kıyı","id":"123xyz","artists":[{"name":"A"},{"name":"B"}],"album":{"name":"Ada"},"duration_ms":201000}"#;
     #[test]
     fn search_and_paging() {
-        let view = View::Search("A & B".into());
+        let view = View::Search("A & B".into(), Kind::Track);
         assert_eq!(
             route(&view, 10).unwrap(),
             "/search?type=track&q=A%20%26%20B&limit=10&offset=10"
@@ -675,6 +1025,129 @@ mod tests {
         assert_eq!(p.items.len(), 1);
         assert_eq!(p.items[0].artist, "A, B");
         assert_eq!(p.items[0].uri, "spotify:track:123xyz");
+    }
+    #[test]
+    fn artist_profiles_use_spotify_images_and_skip_ambiguous_names() {
+        let mut web = Web {
+            expires: Some(Instant::now() + Duration::from_secs(600)),
+            ..Default::default()
+        };
+        let artist = r#"{"id":"abc","name":"Ada","images":[{"width":160,"url":"https://i.scdn.co/image/portrait"}]}"#;
+        web.responses.extend([
+            (200, artist.into()),
+            (200, format!(r#"{{"artists":{{"items":[{artist}]}}}}"#)),
+            (
+                200,
+                format!(r#"{{"artists":{{"items":[{artist},{{"id":"xyz","name":"Ada"}}]}}}}"#),
+            ),
+        ]);
+        for uri in ["spotify:artist:abc", ""] {
+            let reply = web
+                .handle(
+                    &Command::ArtistInfo(uri.into(), "Ada".into()),
+                    &AtomicBool::new(false),
+                )
+                .unwrap();
+            assert!(
+                matches!(reply,Reply::ArtistInfo(Some(a)) if a.art.ends_with("/portrait")&&a.uri=="spotify:artist:abc")
+            );
+        }
+        assert!(matches!(
+            web.handle(
+                &Command::ArtistInfo(String::new(), "Ada".into()),
+                &AtomicBool::new(false)
+            ),
+            Ok(Reply::ArtistInfo(None))
+        ));
+    }
+    #[test]
+    fn queue_preserves_order_repeats_and_uses_the_active_device() {
+        let mut web = Web {
+            expires: Some(Instant::now() + Duration::from_secs(600)),
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        web.responses.extend([(204,String::new()),(200,format!(r#"{{"currently_playing":null,"queue":[{SONG},{{"name":"Bölüm","type":"episode"}},{SONG}]}}"#))]);
+        assert!(web
+            .handle(&Command::Enqueue("spotify:album:abc".into()), &cancel)
+            .is_err());
+        assert!(matches!(
+            web.handle(&Command::Enqueue("spotify:track:123xyz".into()), &cancel),
+            Ok(Reply::Queued)
+        ));
+        assert_eq!(
+            web.writes,
+            [(
+                "POST".into(),
+                format!("{API}/me/player/queue?uri=spotify%3Atrack%3A123xyz"),
+                String::new()
+            )]
+        );
+        let Reply::Queue(items) = web.handle(&Command::Queue, &cancel).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            items.iter().map(|v| v.title.as_str()).collect::<Vec<_>>(),
+            ["Kıyı", "Bölüm", "Kıyı"]
+        );
+    }
+    #[test]
+    fn resolves_playing_track_links() {
+        let mut web = Web {
+            expires: Some(Instant::now() + Duration::from_secs(600)),
+            ..Default::default()
+        };
+        web.responses.push_back((200,r#"{"id":"song","type":"track","name":"Kıyı","album":{"name":"Gece","id":"rec"},"artists":[{"name":"Ada","id":"ada"},{"name":"Mavi","id":"mavi"}]}"#.into()));
+        let Reply::TrackInfo(song) = web
+            .handle(&Command::TrackInfo("song".into()), &AtomicBool::new(false))
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(song.album_id, "rec");
+        assert_eq!(song.artists[1].0, "mavi");
+        assert!(web.writes.is_empty());
+    }
+    #[test]
+    fn multi_search_and_artist_discography() {
+        assert_eq!(
+            play_body("spotify:track:abc", Some("spotify:album:rec")).unwrap(),
+            r#"{"context_uri":"spotify:album:rec","offset":{"uri":"spotify:track:abc"}}"#
+        );
+        let data=Json::Parse(&format!(r#"{{"tracks":{{"items":[{SONG}]}},"artists":{{"items":[{{"id":"art","name":"Ada"}}]}},"albums":{{"items":[{{"id":"rec","name":"Kıyı","release_date":"2025-02-03"}}]}},"playlists":{{"items":[null,{{"id":"mix","name":"Liste"}}],"next":"url"}}}}"#).into()).unwrap();
+        let view = View::Search("A&B".into(), Kind::All);
+        assert_eq!(
+            route(&view, 0).unwrap(),
+            "/search?type=track,artist,album,playlist&q=A%26B&limit=10&offset=0"
+        );
+        let p = page(&data, &view).unwrap();
+        assert!(p.more);
+        assert_eq!(
+            p.items.iter().map(|v| v.uri.as_str()).collect::<Vec<_>>(),
+            [
+                "spotify:track:123xyz",
+                "spotify:artist:art",
+                "spotify:album:rec",
+                "mix"
+            ]
+        );
+        let artist = View::Artist(p.items[1].clone());
+        assert_eq!(
+            route(&artist, 10).unwrap(),
+            "/artists/art/albums?limit=10&offset=10"
+        );
+        let disc = page(&data.GetNamedObject(&"albums".into()).unwrap(), &artist).unwrap();
+        let album = View::Album(disc.items[0].clone());
+        assert_eq!(
+            route(&album, 0).unwrap(),
+            "/albums/rec/tracks?limit=10&offset=0"
+        );
+        let tracks=Json::Parse(&r#"{"items":[{"id":"abc","type":"track","name":"Gece","artists":[{"name":"Ada","id":"art"}]}]}"#.into()).unwrap();
+        assert_eq!(page(&tracks, &album).unwrap().items[0].album, "Kıyı");
+        assert_eq!(
+            play_body("spotify:album:rec", None).unwrap(),
+            r#"{"context_uri":"spotify:album:rec"}"#
+        );
     }
     #[test]
     fn recent_contexts_and_track_thumbnails() {
@@ -749,6 +1222,178 @@ mod session_tests {
             let _ = vault::forget();
         }
     }
+    #[test]
+    fn save_track_uses_owner_id_and_never_writes_to_another_users_list() {
+        for owner in ["me", "other", ""] {
+            let mut web = Web {
+                expires: Some(Instant::now() + Duration::from_secs(600)),
+                ..Default::default()
+            };
+            web.responses.extend([
+                (200,r#"{"id":"me","display_name":"Same"}"#.into()),
+                (200,format!(r#"{{"id":"list","name":"Mix","owner":{{"id":"{owner}","display_name":"Same"}}}}"#)),
+                (201,String::new())
+            ]);
+            let track = crate::SaveTrack {
+                uri: "spotify:track:song".into(),
+                playlist: Some("list".into()),
+            };
+            let result = web.save_track(&track);
+            match owner {
+                "me" => {
+                    assert!(matches!(result,Ok(Reply::Added(Some(n))) if n=="Mix"));
+                    assert_eq!(
+                        web.writes,
+                        [(
+                            "POST".into(),
+                            format!("{API}/playlists/list/items"),
+                            r#"{"uris":["spotify:track:song"]}"#.into()
+                        )]
+                    );
+                }
+                "other" => {
+                    assert!(matches!(result, Ok(Reply::Added(None))));
+                    assert_eq!(
+                        web.writes,
+                        [(
+                            "PUT".into(),
+                            format!("{API}/me/library?uris=spotify%3Atrack%3Asong"),
+                            String::new()
+                        )]
+                    );
+                }
+                _ => assert!(result.is_err() && web.writes.is_empty()),
+            }
+        }
+    }
+
+    #[test]
+    fn no_playlist_saves_to_liked_and_rejects_non_tracks() {
+        let mut web = Web {
+            expires: Some(Instant::now() + Duration::from_secs(600)),
+            ..Default::default()
+        };
+        web.responses.push_back((200, String::new()));
+        let mut track = crate::SaveTrack {
+            uri: "spotify:episode:abc".into(),
+            playlist: None,
+        };
+        assert!(web.save_track(&track).is_err());
+        track.uri = "spotify:track:abc".into();
+        assert!(matches!(web.save_track(&track), Ok(Reply::Added(None))));
+        assert_eq!(web.writes.len(), 1);
+    }
+
+    #[test]
+    fn renew_only_for_missing_permissions() {
+        let mut web = Web::default();
+        web.responses.push_back((
+            200,
+            r#"{"access_token":"test","scope":"user-library-read","expires_in":3600}"#.into(),
+        ));
+        web.exchange("test").unwrap();
+        web.writes.clear();
+        let mut track = crate::SaveTrack {
+            uri: "spotify:track:song".into(),
+            playlist: None,
+        };
+        assert!(matches!(
+            run(&mut web, Command::Save(track.clone())),
+            Reply::NeedPermission
+        ));
+        track.playlist = Some("list".into());
+        web.user_id = "me".into();
+        web.responses.push_back((
+            200,
+            r#"{"id":"list","owner":{"id":"me"},"public":false}"#.into(),
+        ));
+        assert!(matches!(
+            run(&mut web, Command::Save(track.clone())),
+            Reply::NeedPermission
+        ));
+        assert!(web.writes.is_empty());
+        track.playlist = None;
+        web.granted = Some("user-library-modify".into());
+        web.responses.push_back((
+            403,
+            r#"{"error":{"message":"Insufficient client scope"}}"#.into(),
+        ));
+        assert!(matches!(
+            run(&mut web, Command::Save(track.clone())),
+            Reply::NeedPermission
+        ));
+        web.responses
+            .push_back((403, r#"{"error":{"message":"Forbidden"}}"#.into()));
+        assert!(web
+            .handle(&Command::Save(track), &AtomicBool::new(false))
+            .is_err());
+    }
+
+    #[test]
+    fn renewal_checks_account_and_keeps_history() {
+        let _cleanup = Cleanup;
+        let mut web = Web {
+            session: fixture(),
+            user_id: "me".into(),
+            ..Default::default()
+        };
+        web.session.recent.push("last".into());
+        let candidate = |id: &str| {
+            let mut c = Web {
+                expires: Some(Instant::now() + Duration::from_secs(600)),
+                ..Default::default()
+            };
+            c.responses.push_back((200, format!(r#"{{"id":"{id}"}}"#)));
+            c.session.refresh = "new".into();
+            c
+        };
+        assert!(web
+            .accept_renewal(candidate("other"), &AtomicBool::new(false))
+            .is_err());
+        assert!(web
+            .accept_renewal(candidate("me"), &AtomicBool::new(true))
+            .is_err());
+        assert_eq!(web.session.refresh, fixture().refresh);
+        web.accept_renewal(candidate("me"), &AtomicBool::new(false))
+            .unwrap();
+        let saved = vault::read(Session::decode).unwrap().unwrap();
+        assert_eq!(saved.refresh, "new");
+        assert_eq!(saved.recent, ["last"]);
+    }
+
+    #[test]
+    fn unregistered_user_can_retry_without_logout() {
+        let mut web = Web {
+            session: fixture(),
+            expires: Some(Instant::now() + Duration::from_secs(600)),
+            ..Default::default()
+        };
+        web.responses.extend([
+            (403,"Check settings on https://developer.spotify.com/dashboard, the user may not be registered.".into()),
+            (200,r#"{"id":"friend","display_name":"Çağrı 🎵"}"#.into()),
+            (403,"Forbidden".into()),
+            (200,r#"{"items":[{"id":"abc","name":"Mix"}],"next":null}"#.into())
+        ]);
+        assert!(matches!(
+            run(&mut web, Command::Restore),
+            Reply::AccessDenied { registration: true }
+        ));
+        assert_eq!(web.session.refresh, fixture().refresh);
+        assert!(matches!(
+            run(&mut web, Command::Restore),
+            Reply::Connected(..)
+        ));
+        assert!(matches!(
+            run(&mut web, Command::Browse(View::Lists, 0)),
+            Reply::AccessDenied {
+                registration: false
+            }
+        ));
+        assert!(
+            matches!(run(&mut web,Command::Browse(View::Lists,0)),Reply::Page(p) if p.items.len()==1)
+        );
+    }
+
     fn fixture() -> Session {
         Session {
             id: "b".repeat(32),
@@ -795,7 +1440,7 @@ mod session_tests {
             200,
             r#"{"id":"new","name":"Yeni","images":[{"url":"https://i.scdn.co/image/new"}]}"#.into(),
         ));
-        assert!(matches!(run(&mut web,Command::Recent),Reply::Recent(ids) if ids==["new","old"]));
+        assert!(matches!(run(&mut web,Command::Recent),Reply::Recent(ids,_) if ids==["new","old"]));
         assert!(
             matches!(run(&mut web,Command::PlaylistInfo("new".into())),Reply::PlaylistInfo(Some(list)) if list.title=="Yeni" && list.art.ends_with("/new"))
         );
@@ -836,9 +1481,11 @@ mod session_tests {
         ));
         first
             .responses
-            .push_back((200, r#"{"display_name":"Çağrı 🎵"}"#.into()));
+            .push_back((200, r#"{"display_name":"Çağrı 🎵","images":[{"width":64,"url":"https://i.scdn.co/image/small"},{"width":300,"url":"https://i.scdn.co/image/profile"}]}"#.into()));
         first.exchange("test").unwrap();
-        assert!(matches!(first.connected(),Reply::Connected(n,..) if n==fixture().name));
+        assert!(
+            matches!(first.connected(),Reply::Connected(n,_,_,photo) if n==fixture().name && photo=="https://i.scdn.co/image/profile")
+        );
         assert!(first.saved);
         drop(first);
         let stored = vault::read(Session::decode).unwrap().unwrap();

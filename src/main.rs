@@ -8,6 +8,7 @@ mod local;
 mod protocol;
 mod soloist;
 mod spectrum;
+mod theme;
 mod ui;
 mod vault;
 
@@ -61,6 +62,8 @@ fn open(url: &str) -> Result<()> {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Item {
+    album_id: String,
+    artists: Vec<(String, String)>,
     title: String,
     artist: String,
     album: String,
@@ -114,14 +117,37 @@ impl Player {
         self.position.saturating_add(delta).min(self.item.duration)
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    All,
+    Track,
+    Artist,
+    Album,
+    Playlist,
+}
+impl Kind {
+    fn key(self) -> &'static str {
+        match self {
+            Self::All => "track,artist,album,playlist",
+            Self::Track => "track",
+            Self::Artist => "artist",
+            Self::Album => "album",
+            Self::Playlist => "playlist",
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum View {
+    Discover,
+    Artist(Item),
+    Album(Item),
     Home,
-    Search(String),
+    Search(String, Kind),
     Liked,
     Lists,
     Playlist(Item),
     Account,
+    Settings,
     Soloist,
 }
 #[derive(Clone, Debug)]
@@ -129,8 +155,17 @@ struct Page {
     items: Vec<Item>,
     more: bool,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SaveTrack {
+    uri: String,
+    playlist: Option<String>,
+}
 #[derive(Clone, Debug)]
 enum Command {
+    Enqueue(String),
+    Queue,
+    Renew(Option<SaveTrack>),
+    Save(SaveTrack),
     Poll,
     Toggle,
     Next,
@@ -144,17 +179,27 @@ enum Command {
     Browse(View, u32),
     Remember(String),
     PlaylistInfo(String),
+    TrackInfo(String),
+    ArtistInfo(String, String),
     Recent,
     Restore,
     Login(String),
     Logout,
 }
 enum Reply {
+    Queued,
+    Queue(Vec<Item>),
+    AccessDenied { registration: bool },
+    NeedPermission,
+    Renewed,
+    Added(Option<String>),
     Player(Option<Player>),
     Page(Page),
-    Connected(String, Vec<String>, bool),
-    Recent(Vec<String>),
+    Connected(String, Vec<String>, bool, String),
+    Recent(Vec<String>, Vec<Item>),
     PlaylistInfo(Option<Item>),
+    TrackInfo(Item),
+    ArtistInfo(Option<Item>),
     Stored,
     NoAccount,
     Offline(String),

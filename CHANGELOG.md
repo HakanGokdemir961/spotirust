@@ -1,5 +1,25 @@
 # Sürüm notları
 
+## v0.4.0
+
+### Ana sayfa ve arama
+
+- Son dinlediğin sanatçılara, şarkılara ve çalma listelerine ana sayfadan ulaş. Sanatçı kartlarında Spotify profil fotoğrafları görünür.
+- Aramayı şarkı, sanatçı, albüm ve çalma listesine göre filtrele. Sanatçı sayfasından albümleri ve parçaları aç.
+- Sol üstteki Spotify profil fotoğrafına tıklayarak hesabını görüntüle.
+
+### Oynatıcı ve sıra
+
+- Şarkı satırlarındaki çizgili **+** simgesiyle sıraya parça ekle. **Sıra** panelinden yaklaşan şarkıları gör.
+- Mini oynatıcı sıradaki şarkıyı gösterir. İçerik alanı farklı Windows ölçeklerinde 100:27 oranını korur.
+- Ana oynatıcıda şarkı adına tıklayarak albümü, sanatçı adına tıklayarak sanatçı sayfasını aç.
+- Oynatıcıdaki **+** düğmesi son dinlediğin liste sana aitse şarkıyı oraya, diğer durumlarda Beğenilenler’e ekler.
+- **Ayarlar** bölümünde arka plan, vurgu, yazı ve mini oynatıcı renklerini ayrı ayrı seç.
+
+### Windows x64 kurulumu
+
+Önceki sürümü kapat, **spotirust.exe** dosyasını indir ve çalıştır. Spotify ekleme izni isterse aynı hesapla onayla. Kişisel uygulamalarda kitaplık erişimi için [Spotify kullanıcı listesi](https://developer.spotify.com/personal/documentation/web-api/concepts/user-management) geçerlidir.
+
 ## v0.3.3
 
 ### Spotify ile giriş

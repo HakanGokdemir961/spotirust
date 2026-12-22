@@ -16,7 +16,7 @@ use windows::{
 };
 
 pub const REDIRECT: &str = "http://127.0.0.1:43821/callback";
-const SCOPE:&str="user-library-read playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state user-read-recently-played";
+const SCOPE:&str="user-library-read playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state user-read-recently-played user-library-modify playlist-modify-public playlist-modify-private";
 
 pub fn encode(s: &str) -> Result<String> {
     Ok(Uri::EscapeComponent(&HSTRING::from(s))?.to_string())
@@ -97,7 +97,7 @@ fn open_login(url: &str) -> Result<()> {
     open(url)
 }
 
-pub fn authorize(id: &str, cancel: &AtomicBool) -> Result<String> {
+pub fn authorize(id: &str, cancel: &AtomicBool, prompt: bool) -> Result<String> {
     if !valid_client(id) {
         return Err(fail("32 karakterli Spotify Client ID gir."));
     }
@@ -109,7 +109,7 @@ pub fn authorize(id: &str, cancel: &AtomicBool) -> Result<String> {
     let verifier = base64url(Crypto::GenerateRandom(64)?)?;
     let state = base64url(Crypto::GenerateRandom(32)?)?;
     let redirect = encode(REDIRECT)?;
-    open_login(&format!("https://accounts.spotify.com/authorize?client_id={id}&response_type=code&redirect_uri={redirect}&scope={}&state={state}&code_challenge_method=S256&code_challenge={}",encode(SCOPE)?,challenge(&verifier)?))?;
+    open_login(&format!("https://accounts.spotify.com/authorize?client_id={id}&response_type=code&show_dialog={prompt}&redirect_uri={redirect}&scope={}&state={state}&code_challenge_method=S256&code_challenge={}",encode(SCOPE)?,challenge(&verifier)?))?;
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(150) && !cancel.load(Ordering::Relaxed) {
         match listener.accept() {

@@ -8,17 +8,27 @@ use windows_sys::Win32::{
         GdiPlus::{GdiplusShutdown, GdiplusStartup, GdiplusStartupInput},
     },
     System::LibraryLoader::GetModuleHandleW,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
 mod keyboard;
 mod layout;
+mod queue;
 mod radio;
 mod volume;
+use crate::theme::Theme;
 use soloist::{Event, Mode, Port, Request};
 use windows_sys::Win32::UI::Controls::{EM_SETLIMITTEXT, EM_SETPASSWORDCHAR, EM_SETSEL};
 #[derive(Clone, Debug)]
 enum Action {
+    ToggleQueue,
+    QueuePanel,
+    SongLink(Option<usize>),
+    Filter(Kind),
+    Back,
+    AddTrack,
+    PickColor(usize),
+    ResetTheme,
     Go(View),
     Send(Command),
     Open(String),
@@ -42,29 +52,42 @@ enum Action {
 }
 #[derive(Default)]
 struct PlaylistCovers {
+    profile_url: String,
     images: std::collections::HashMap<String, Arc<[u8]>>,
     pending: Option<mpsc::Receiver<(String, Arc<[u8]>)>>,
     requests: Option<mpsc::Sender<String>>,
     queued: std::collections::HashSet<String>,
 }
 impl PlaylistCovers {
+    fn profile(&self) -> Option<&Arc<[u8]>> {
+        self.images.get(&self.profile_url)
+    }
+    fn load_profile(&mut self, url: String) {
+        if self.profile_url != url {
+            self.images.remove(&self.profile_url);
+            self.queued.remove(&self.profile_url);
+            self.request(&url);
+            self.profile_url = url;
+        }
+    }
     fn load(&mut self, items: &[Item], first: bool) {
         if first {
             self.images
-                .retain(|url, _| items.iter().any(|i| &i.art == url));
+                .retain(|url, _| url == &self.profile_url || items.iter().any(|i| &i.art == url));
+        }
+        for item in items {
+            self.request(&item.art);
+        }
+    }
+    fn request(&mut self, url: &str) {
+        if url.is_empty() || self.images.contains_key(url) || !self.queued.insert(url.into()) {
+            return;
         }
         if self.requests.is_none() {
             self.start();
         }
-        for item in items {
-            if !item.art.is_empty()
-                && !self.images.contains_key(&item.art)
-                && self.queued.insert(item.art.clone())
-            {
-                if let Some(tx) = &self.requests {
-                    let _ = tx.send(item.art.clone());
-                }
-            }
+        if let Some(tx) = &self.requests {
+            let _ = tx.send(url.into());
         }
     }
     fn start(&mut self) {
@@ -141,6 +164,9 @@ impl Shelf {
     }
 }
 struct App {
+    queue: queue::Queue,
+    back: Vec<View>,
+    home_rows: usize,
     solo: Port,
     download: Option<mpsc::Receiver<install::Event>>,
     download_status: String,
@@ -153,6 +179,7 @@ struct App {
     restoring: bool,
     retry_at: Option<Instant>,
     profile: String,
+    access_denied: Option<bool>,
     saved: bool,
     login: bool,
     poll_pending: bool,
@@ -165,7 +192,13 @@ struct App {
     history: Vec<Item>,
     show_tracks: bool,
     track_origin: Option<(String, Item)>,
+    pending_link: Option<(String, Option<usize>)>,
+    adding: bool,
+    last_added: Option<SaveTrack>,
     track_covers: PlaylistCovers,
+    artist_profiles: std::collections::HashMap<(String, String), Option<Item>>,
+    artist_pending: bool,
+    artist_retry: std::collections::HashMap<(String, String), Instant>,
     view: View,
     items: Vec<Item>,
     covers: PlaylistCovers,
@@ -192,6 +225,8 @@ struct App {
     edit_rect: Option<Rect>,
     client_id: String,
     client_setup: bool,
+    theme: Theme,
+    picker: Option<usize>,
 }
 impl App {
     fn new(window: HWND, edit: HWND) -> Self {
@@ -211,6 +246,7 @@ impl App {
             restoring: false,
             retry_at: None,
             profile: String::new(),
+            access_denied: None,
             saved: false,
             login: false,
             poll_pending: false,
@@ -223,8 +259,17 @@ impl App {
             history: vec![],
             show_tracks: false,
             track_origin: None,
+            pending_link: None,
+            adding: false,
+            last_added: None,
             track_covers: Default::default(),
-            view: View::Home,
+            queue: Default::default(),
+            artist_profiles: Default::default(),
+            artist_pending: false,
+            artist_retry: Default::default(),
+            view: View::Discover,
+            back: Vec::new(),
+            home_rows: 0,
             items: vec![],
             covers: PlaylistCovers::default(),
             shelf: Default::default(),
@@ -250,12 +295,25 @@ impl App {
             edit_rect: None,
             client_id: crate::vault::configured_client(),
             client_setup: false,
+            theme: Theme::load(),
+            picker: None,
         }
     }
     fn tell(&mut self, msg: impl Into<String>) {
         self.notice = Some((msg.into(), Instant::now() + Duration::from_secs(5)));
     }
     fn send(&mut self, cmd: Command) -> bool {
+        if matches!(
+            cmd,
+            Command::Next
+                | Command::Previous
+                | Command::Shuffle(_)
+                | Command::Repeat(_)
+                | Command::Play(_)
+                | Command::PlayInList(..)
+        ) {
+            self.queue.refresh_after_change();
+        }
         if matches!(
             cmd,
             Command::Play(_)
@@ -274,8 +332,12 @@ impl App {
                     | Command::Logout
                     | Command::Browse(..)
                     | Command::Remember(_)
+                    | Command::Save(_)
+                    | Command::Renew(_)
                     | Command::Recent
                     | Command::PlaylistInfo(_)
+                    | Command::TrackInfo(_)
+                    | Command::ArtistInfo(..)
             )
         {
             if !self.solo.mode.paired() {
@@ -409,6 +471,11 @@ impl App {
         }
     }
     fn navigate(&mut self, view: View, offset: u32) {
+        self.queue.open = false;
+        self.pending_link = None;
+        if !matches!(view, View::Artist(_) | View::Album(_) | View::Playlist(_)) {
+            self.back.clear();
+        }
         if self.view != view {
             self.track_covers = Default::default();
         }
@@ -434,8 +501,12 @@ impl App {
         }
         self.loading = self.connected
             && match &self.view {
-                View::Liked | View::Lists | View::Playlist(..) => true,
-                View::Search(q) => !q.is_empty(),
+                View::Liked
+                | View::Lists
+                | View::Playlist(..)
+                | View::Artist(_)
+                | View::Album(_) => true,
+                View::Search(q, _) => !q.is_empty(),
                 _ => false,
             }
             && self.send(Command::Browse(self.view.clone(), offset));
@@ -454,7 +525,9 @@ impl App {
         }
     }
     fn scroll_rows(&mut self, steps: isize) {
-        let count = if self.view == View::Home {
+        let count = if self.view == View::Discover {
+            self.home_rows
+        } else if self.view == View::Home {
             self.history.len().saturating_sub(1)
         } else {
             self.items.len().div_ceil(self.columns)
@@ -510,6 +583,8 @@ impl App {
         while let Ok(event) = self.solo.rx.try_recv() {
             dirty = true;
             match event {
+                Event::Queue(items) => self.queue.update(items),
+                Event::Queued => self.queued(),
                 Event::Saved(v) => self.solo.saved = v,
                 Event::Notice(msg) => {
                     self.solo.problem = msg.clone();
@@ -517,16 +592,20 @@ impl App {
                 }
                 Event::Mode(mode) => {
                     if self.solo.mode != mode {
+                        self.queue = Default::default();
                         if !mode.paired() || !self.solo.mode.paired() {
                             self.player = None;
-                            self.history.clear();
+                            if !self.connected {
+                                self.history.clear();
+                            }
                         }
                         self.poll_pending = false;
                         self.next_poll = Instant::now();
                         self.solo.mode = mode;
                         self.solo.problem.clear();
                         self.notice = None;
-                        if mode == Mode::Pairing && self.view == View::Home {
+                        if mode == Mode::Pairing && matches!(self.view, View::Home | View::Discover)
+                        {
                             self.navigate(View::Soloist, 0)
                         }
                         if mode == Mode::Off {
@@ -535,7 +614,8 @@ impl App {
                         }
                     }
                 }
-                Event::Player(mut p) => {
+                Event::Player(value) => {
+                    let mut p = value.map(|p| *p);
                     if let (Some(old), Some(new)) = (&self.player, &mut p) {
                         if new.item.art == old.item.art {
                             new.cover = old.cover.clone()
@@ -576,10 +656,19 @@ impl App {
         }
     }
     fn disconnect(&mut self) {
+        if !self.solo.enabled() {
+            self.queue = Default::default();
+        }
+        self.access_denied = None;
+        self.last_added = None;
+        self.adding = false;
         self.track_origin = None;
         self.shelf = Shelf::default();
         self.pending_shuffle = None;
         self.covers = PlaylistCovers::default();
+        self.artist_profiles.clear();
+        self.artist_pending = false;
+        self.artist_retry.clear();
         self.connected = false;
         self.profile.clear();
         self.saved = false;
@@ -592,7 +681,11 @@ impl App {
         self.navigate(View::Account, 0);
     }
     fn show_login(&self) -> bool {
-        !self.connected && !self.login && !self.restoring && self.retry_at.is_none()
+        !self.connected
+            && !self.login
+            && !self.restoring
+            && self.retry_at.is_none()
+            && self.access_denied.is_none()
     }
     fn tick(&mut self) -> bool {
         let now = Instant::now();
@@ -611,6 +704,20 @@ impl App {
             }
         }
         while let Ok((remote, cmd, outcome, saved)) = self.inbox.try_recv() {
+            if let Command::ArtistInfo(uri, name) = &cmd {
+                self.artist_pending = false;
+                if outcome.is_err() {
+                    self.artist_retry
+                        .insert((uri.clone(), name.clone()), now + Duration::from_secs(60));
+                    continue;
+                }
+            }
+            if matches!(cmd, Command::Renew(_)) {
+                self.login = false;
+            }
+            if matches!(cmd, Command::Save(_) | Command::Renew(_)) {
+                self.adding = false;
+            }
             if remote {
                 if self.connected
                     && self.saved
@@ -631,8 +738,12 @@ impl App {
                             | Command::Logout
                             | Command::Browse(..)
                             | Command::Remember(_)
+                            | Command::Save(_)
+                            | Command::Renew(_)
                             | Command::Recent
                             | Command::PlaylistInfo(_)
+                            | Command::TrackInfo(_)
+                            | Command::ArtistInfo(..)
                     )
                 {
                     continue;
@@ -688,9 +799,24 @@ impl App {
                     }
                 }
             }
+            if let Command::TrackInfo(id) = &cmd {
+                if self.pending_link.as_ref().is_none_or(|(key, _)| key != id) {
+                    continue;
+                }
+                if outcome.is_err() {
+                    self.pending_link = None;
+                }
+            }
             dirty |= !matches!(outcome, Ok(Reply::Player(None)));
             match outcome {
+                Ok(Reply::Queue(items)) => self.queue.update(items),
+                Ok(Reply::Queued) => self.queued(),
                 Ok(Reply::Player(value)) => {
+                    if self.player.as_ref().map(|p| &p.item.uri)
+                        != value.as_ref().map(|p| &p.item.uri)
+                    {
+                        self.queue.change_track();
+                    }
                     if let Some(p) = &value {
                         self.observe_playlist(p);
                         if self.history.first() != Some(&p.item) {
@@ -718,6 +844,13 @@ impl App {
                             .saturating_sub(self.capacity),
                     );
                 }
+                Ok(Reply::AccessDenied { registration }) => {
+                    self.disconnect();
+                    self.saved = saved;
+                    self.retry_at = None;
+                    self.access_denied = Some(registration);
+                    self.tell("Spotify kitaplığa erişimi reddetti (403).");
+                }
                 Ok(Reply::Expired(id)) => {
                     self.client_id = id;
                     self.restoring = false;
@@ -726,7 +859,10 @@ impl App {
                     self.tell("Spotify izni sona erdi. Hesabını yeniden bağla.");
                 }
                 Ok(Reply::NoAccount) => {
-                    if self.view == View::Home && !self.solo.enabled() && self.player.is_none() {
+                    if matches!(self.view, View::Home | View::Discover)
+                        && !self.solo.enabled()
+                        && self.player.is_none()
+                    {
                         self.navigate(View::Account, 0);
                     }
                 }
@@ -742,11 +878,55 @@ impl App {
                     self.tell("Hesap bağlantısı kesildi. Yerel oturum silindi.");
                 }
                 Ok(Reply::Stored) => {}
-                Ok(Reply::Recent(ids)) => {
+                Ok(Reply::NeedPermission) => {
+                    if let Command::Save(track) = cmd {
+                        self.renew_permissions(Some(track));
+                    }
+                }
+                Ok(Reply::Renewed) => self.tell("Spotify izinleri yenilendi."),
+                Ok(Reply::Added(name)) => {
+                    if let Command::Save(track) | Command::Renew(Some(track)) = cmd {
+                        let refresh = match (&self.view, &name) {
+                            (View::Liked, None) => true,
+                            (View::Playlist(list), Some(_)) => {
+                                Some(&list.uri) == track.playlist.as_ref()
+                            }
+                            _ => false,
+                        };
+                        self.last_added = Some(track);
+                        if refresh {
+                            self.navigate(self.view.clone(), 0);
+                        }
+                    }
+                    self.tell(match name {
+                        Some(n) if !n.is_empty() => format!("Şarkı eklendi · {n}"),
+                        Some(_) => "Şarkı son çalma listene eklendi.".into(),
+                        None => "Şarkı Beğenilenler’e eklendi.".into(),
+                    });
+                }
+                Ok(Reply::Recent(ids, songs)) => {
+                    for song in songs {
+                        if self.history.len() >= 25 {
+                            break;
+                        }
+                        if !self.history.iter().any(|v| v.uri == song.uri) {
+                            self.history.push(song)
+                        }
+                    }
                     self.shelf.recent = self.shelf.live.iter().cloned().collect();
                     self.shelf.merge_history(ids);
                     if self.view == View::Lists {
                         self.items.clone_from(&self.shelf.lists);
+                    }
+                }
+                Ok(Reply::ArtistInfo(artist)) => {
+                    if let Command::ArtistInfo(uri, name) = cmd {
+                        self.artist_profiles.insert((uri, name), artist);
+                    }
+                }
+                Ok(Reply::TrackInfo(song)) => {
+                    if let Some((_, index)) = self.pending_link.take() {
+                        self.song_link(&song, index, false);
                     }
                 }
                 Ok(Reply::PlaylistInfo(item)) => {
@@ -759,12 +939,14 @@ impl App {
                         }
                     }
                 }
-                Ok(Reply::Connected(name, ids, can_read)) => {
+                Ok(Reply::Connected(name, ids, can_read, photo)) => {
+                    let recovered = self.access_denied.take().is_some();
                     self.connected = true;
                     if matches!(cmd, Command::Login(_)) {
                         self.shelf = Shelf::default();
                         self.covers = PlaylistCovers::default();
                     }
+                    self.covers.load_profile(photo);
                     self.shelf.merge_history(ids);
                     self.fetch_shelf(0);
                     if can_read {
@@ -779,9 +961,11 @@ impl App {
                         self.observe_playlist(&player);
                     }
                     self.poll_pending = false;
-                    if matches!(cmd, Command::Login(_)) {
-                        self.navigate(View::Home, 0);
-                    } else if matches!(self.view, View::Liked | View::Lists | View::Search(_)) {
+                    if recovered {
+                        self.navigate(View::Lists, 0);
+                    } else if matches!(cmd, Command::Login(_)) {
+                        self.navigate(View::Discover, 0);
+                    } else if matches!(self.view, View::Liked | View::Lists | View::Search(..)) {
                         self.navigate(self.view.clone(), 0);
                     }
                     self.next_poll = now;
@@ -793,6 +977,10 @@ impl App {
                 }
                 Ok(Reply::Refresh) => self.next_poll = now + Duration::from_millis(400),
                 Err(e) => {
+                    if matches!(cmd, Command::Queue) {
+                        self.queue.failed();
+                        continue;
+                    }
                     if matches!(&cmd, Command::Browse(v,_) if *v!=View::Lists) && self.offset > 0 {
                         self.offset -= LIMIT;
                         self.scroll_pending = 0;
@@ -842,6 +1030,7 @@ impl App {
             dirty |= self.pending_shuffle.is_none();
         }
         self.fetch_recent_info();
+        self.fetch_artist_profile(now);
         if !self.restoring && self.retry_at.is_some_and(|t| now >= t) {
             self.restoring = self.send(Command::Restore);
             dirty = true;
@@ -849,6 +1038,7 @@ impl App {
         if !self.restoring && !self.solo.enabled() && !self.poll_pending && now >= self.next_poll {
             self.poll_pending = self.send(Command::Poll);
         }
+        dirty |= self.poll_queue(now);
         if self.notice.as_ref().is_some_and(|(_, until)| *until <= now) {
             self.notice = None;
             dirty = true
@@ -916,15 +1106,185 @@ impl App {
             }
         }
         if self.connected {
-            self.navigate(View::Search(q), 0)
+            self.navigate(
+                View::Search(
+                    q,
+                    match self.view {
+                        View::Search(_, kind) => kind,
+                        _ => Kind::All,
+                    },
+                ),
+                0,
+            )
         } else if let Ok(term) = auth::encode(&q) {
             self.launch(&format!("spotify:search:{term}"))
+        }
+    }
+    fn apply_theme(&mut self, theme: Theme) {
+        self.theme = theme;
+        if theme.save().is_err() {
+            self.tell("Renkler değişti ancak kaydedilemedi.")
+        }
+        unsafe {
+            if !self.edit.is_null() {
+                InvalidateRect(self.edit, null(), 1);
+            }
+        }
+    }
+    fn last_playlist(&self) -> Option<&String> {
+        self.shelf
+            .live
+            .as_ref()
+            .or_else(|| self.shelf.recent.first())
+    }
+    fn added(&self) -> bool {
+        self.last_added.as_ref().is_some_and(|last| {
+            self.player.as_ref().is_some_and(|p| p.item.uri == last.uri)
+                && last.playlist.as_ref() == self.last_playlist()
+        })
+    }
+    fn renew_permissions(&mut self, pending: Option<SaveTrack>) {
+        if self.login || self.restoring || !self.connected || self.adding {
+            return;
+        }
+        self.cancel.store(false, Ordering::Relaxed);
+        self.login = self.send(Command::Renew(pending));
+        self.adding = self.login;
+        if self.login {
+            self.tell("Tarayıcıda aynı Spotify hesabıyla izinleri onayla.");
+        }
+    }
+    fn song_link(&mut self, song: &Item, index: Option<usize>, lookup: bool) {
+        self.pending_link = None;
+        let (kind, id, name) = if let Some(i) = index {
+            let (id, name) = song
+                .artists
+                .get(i)
+                .map(|(id, n)| (id.as_str(), n.as_str()))
+                .unwrap_or(("", song.artist.as_str()));
+            (Kind::Artist, id, name)
+        } else {
+            (Kind::Album, song.album_id.as_str(), song.album.as_str())
+        };
+        if api::valid_id(id) {
+            if self.connected {
+                let uri = format!("spotify:{}:{id}", kind.key());
+                if matches!(&self.view,View::Artist(a)|View::Album(a) if a.uri==uri) {
+                    return;
+                }
+                let mut target = Item {
+                    title: name.into(),
+                    uri,
+                    ..Default::default()
+                };
+                if kind == Kind::Album {
+                    target.art.clone_from(&song.art);
+                    target.artist.clone_from(&song.artist);
+                }
+                self.act(Action::Item(target));
+            } else {
+                self.launch(&format!("https://open.spotify.com/{}/{id}", kind.key()));
+            }
+            return;
+        }
+        if lookup && self.connected {
+            if let Some(track) = song
+                .uri
+                .strip_prefix("spotify:track:")
+                .filter(|v| api::valid_id(v))
+            {
+                if self.send(Command::TrackInfo(track.into())) {
+                    self.pending_link = Some((track.into(), index));
+                }
+                return;
+            }
+        }
+        let term = if kind == Kind::Album {
+            format!(
+                "{} {}",
+                if name.is_empty() { &song.title } else { name },
+                song.artist
+            )
+        } else {
+            name.to_owned()
+        };
+        if self.connected {
+            self.navigate(View::Search(term, kind), 0);
+        } else if let Ok(q) = auth::encode(&term) {
+            self.launch(&format!(
+                "https://open.spotify.com/search/{q}/{}s",
+                kind.key()
+            ));
         }
     }
     fn act(&mut self, action: Action) {
         self.notice = None;
         match action {
-            Action::Go(v) => self.navigate(v, 0),
+            Action::ToggleQueue => {
+                self.queue.open = !self.queue.open;
+                self.queue.scroll = 0;
+                self.queue.due = None;
+            }
+            Action::QueuePanel => {}
+            Action::Send(Command::Enqueue(uri)) => {
+                if self.connected || self.solo.enabled() {
+                    if self.send(Command::Enqueue(uri)) {
+                        self.tell("Sıraya ekleniyor…");
+                    }
+                } else {
+                    self.tell("Sıraya eklemek için Spotify hesabını bağla.");
+                }
+            }
+            Action::SongLink(index) => {
+                if let Some(song) = self.player.as_ref().map(|p| p.item.clone()) {
+                    self.song_link(&song, index, true);
+                }
+            }
+            Action::Go(v) => {
+                if matches!(v, View::Playlist(_)) {
+                    self.back.clear();
+                    if self.view == View::Discover {
+                        self.back.push(View::Discover);
+                    }
+                }
+                self.navigate(v, 0);
+            }
+            Action::Back => {
+                let last = self.back.pop().unwrap_or(View::Discover);
+                self.navigate(last, 0);
+            }
+            Action::Filter(kind) => {
+                let q = self.input();
+                self.navigate(View::Search(q, kind), 0);
+            }
+            Action::AddTrack => {
+                if !self.connected {
+                    self.tell("Şarkı eklemek için Spotify hesabını bağla.");
+                    return;
+                }
+                if self.adding {
+                    self.tell("Şarkı ekleniyor…");
+                    return;
+                }
+                if self.added() {
+                    self.tell("Bu şarkıyı zaten ekledin.");
+                    return;
+                }
+                let Some(p) = &self.player else {
+                    self.tell("Önce bir şarkı başlat.");
+                    return;
+                };
+                let track = SaveTrack {
+                    uri: p.item.uri.clone(),
+                    playlist: self.last_playlist().cloned(),
+                };
+                self.adding = self.send(Command::Save(track));
+                if self.adding {
+                    self.tell("Şarkı ekleniyor…");
+                }
+            }
+            Action::PickColor(i) => self.picker = Some(i),
+            Action::ResetTheme => self.apply_theme(Theme::default()),
             Action::ToggleHistory => {
                 self.show_tracks = !self.show_tracks;
                 self.scroll = 0;
@@ -953,6 +1313,7 @@ impl App {
                 self.columns = 1;
                 self.grid = grid;
             }
+            Action::Send(Command::Renew(_)) => self.renew_permissions(None),
             Action::Send(Command::Restore) => {
                 if !self.restoring {
                     self.restoring = self.send(Command::Restore);
@@ -1027,11 +1388,22 @@ impl App {
                         self.client_setup = false;
                     }
                 }
-                View::Search(_) => self.search(self.input()),
+                View::Search(..) => self.search(self.input()),
                 _ => {}
             },
             Action::Item(item) => {
-                if self.view == View::Lists {
+                if self.connected && item.uri.starts_with("spotify:artist:") {
+                    self.back.push(self.view.clone());
+                    self.navigate(View::Artist(item), 0);
+                } else if self.connected && item.uri.starts_with("spotify:album:") {
+                    self.back.push(self.view.clone());
+                    self.navigate(View::Album(item), 0);
+                } else if self.view == View::Lists
+                    || (matches!(self.view, View::Search(..)) && api::valid_id(&item.uri))
+                {
+                    if matches!(self.view, View::Search(..)) {
+                        self.back.push(self.view.clone());
+                    }
                     self.navigate(View::Playlist(item), 0)
                 } else if (self.connected || self.solo.enabled()) && !item.uri.is_empty() {
                     let origin = match &self.view {
@@ -1039,7 +1411,7 @@ impl App {
                         _ => None,
                     };
                     let command = match &self.view {
-                        View::Playlist(list) if !self.solo.enabled() => {
+                        View::Playlist(list) | View::Album(list) if !self.solo.enabled() => {
                             Command::PlayInList(list.uri.clone(), item.uri)
                         }
                         _ => Command::Play(item.uri),
@@ -1057,9 +1429,12 @@ impl App {
 
     fn toggle_mini(&mut self) {
         unsafe {
+            let flags = WS_THICKFRAME | WS_MAXIMIZEBOX;
             if self.mini {
                 let r = self.normal;
                 self.mini = false;
+                let style = GetWindowLongW(self.window, GWL_STYLE) as u32;
+                SetWindowLongW(self.window, GWL_STYLE, (style | flags) as i32);
                 self.meter = Default::default();
                 KillTimer(self.window, 2);
                 SetWindowPos(
@@ -1069,7 +1444,7 @@ impl App {
                     r.top,
                     r.right - r.left,
                     r.bottom - r.top,
-                    0,
+                    SWP_FRAMECHANGED,
                 );
             } else {
                 if IsZoomed(self.window) != 0 {
@@ -1077,9 +1452,22 @@ impl App {
                 }
                 GetWindowRect(self.window, &mut self.normal);
                 self.mini = true;
+                self.queue.due = None;
+                self.queue.open = false;
+                let style = GetWindowLongW(self.window, GWL_STYLE) as u32 & !flags;
+                SetWindowLongW(self.window, GWL_STYLE, style as i32);
+                let fixed = mini_size(self.window);
                 self.radio_start = Instant::now();
                 SetTimer(self.window, 2, 40, None);
-                SetWindowPos(self.window, HWND_TOPMOST, 0, 0, 616, 201, SWP_NOMOVE);
+                SetWindowPos(
+                    self.window,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    fixed.x,
+                    fixed.y,
+                    SWP_NOMOVE | SWP_FRAMECHANGED,
+                );
             }
         }
     }
@@ -1115,11 +1503,12 @@ impl App {
             View::Account if self.show_login() && self.client_setup && !self.mini => {
                 Some(Rect(layout::X + 40, 231, w - layout::X - 248, 24))
             }
-            View::Search(_) if !self.mini => {
+            View::Search(..) if !self.mini => {
                 Some(Rect(layout::X + 20, 106, w - layout::X - 230, 24))
             }
             _ => None,
         };
+        let rect = rect.map(|r| unsafe { window_scale(self.window, false).rect(r) });
         unsafe {
             if let Some(Rect(x, y, width, height)) = rect {
                 let new_view = self.edit_view.as_ref() != Some(&self.view);
@@ -1152,7 +1541,7 @@ impl App {
                 }
                 if new_view {
                     let value = match &self.view {
-                        View::Search(q) => q,
+                        View::Search(q, _) => q,
                         View::Soloist => "",
                         _ => &self.client_id,
                     };
@@ -1175,6 +1564,39 @@ impl App {
 thread_local! {
     static STATE: RefCell<Option<(App,Resources)>>=const{RefCell::new(None)};
 }
+const MINI: (i32, i32) = (600, 162);
+fn display_scale(dpi: u32, mini: bool) -> Scale {
+    let dpi = dpi.max(96) as i32;
+    // A 16-DPI increment adds exactly 100 x 27 pixels to the radio.
+    Scale(if mini { ((dpi + 8) / 16) * 16 } else { dpi })
+}
+unsafe fn window_scale(window: HWND, mini: bool) -> Scale {
+    display_scale(GetDpiForWindow(window), mini)
+}
+unsafe fn mini_frame(window: HWND) -> bool {
+    GetWindowLongW(window, GWL_STYLE) as u32 & (WS_CAPTION | WS_THICKFRAME) == WS_CAPTION
+}
+unsafe fn mini_size(window: HWND) -> POINT {
+    let dpi = GetDpiForWindow(window).max(96);
+    let scale = display_scale(dpi, true);
+    let mut r = RECT {
+        left: 0,
+        top: 0,
+        right: scale.px(MINI.0),
+        bottom: scale.px(MINI.1),
+    };
+    AdjustWindowRectExForDpi(
+        &mut r,
+        GetWindowLongW(window, GWL_STYLE) as u32,
+        0,
+        GetWindowLongW(window, GWL_EXSTYLE) as u32,
+        dpi,
+    );
+    POINT {
+        x: r.right - r.left,
+        y: r.bottom - r.top,
+    }
+}
 unsafe fn size(window: HWND) -> (i32, i32) {
     let mut rect = RECT::default();
     GetClientRect(window, &mut rect);
@@ -1195,17 +1617,61 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return 0;
         }
         WM_ERASEBKGND => return 1,
+        WM_WINDOWPOSCHANGING if mini_frame(window) && IsIconic(window) == 0 => {
+            let pos = &mut *(lp as *mut WINDOWPOS);
+            if pos.flags & SWP_NOSIZE == 0 {
+                let fixed = mini_size(window);
+                pos.cx = fixed.x;
+                pos.cy = fixed.y;
+            }
+            return DefWindowProcW(window, msg, wp, lp);
+        }
+        WM_DPICHANGED => {
+            let r = *(lp as *const RECT);
+            let (w, h) = if mini_frame(window) {
+                let fixed = mini_size(window);
+                (fixed.x, fixed.y)
+            } else {
+                (r.right - r.left, r.bottom - r.top)
+            };
+            SetWindowPos(
+                window,
+                null_mut(),
+                r.left,
+                r.top,
+                w,
+                h,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+            InvalidateRect(window, null(), 1);
+        }
         WM_GETMINMAXINFO => {
             let info = &mut *(lp as *mut MINMAXINFO);
+            if mini_frame(window) {
+                let fixed = mini_size(window);
+                info.ptMinTrackSize = fixed;
+                info.ptMaxTrackSize = fixed;
+                info.ptMaxSize = fixed;
+                return 0;
+            }
             info.ptMinTrackSize = POINT { x: 536, y: 201 };
             let full = STATE.with(|cell| {
                 cell.try_borrow()
                     .is_ok_and(|s| s.as_ref().is_some_and(|(a, _)| !a.mini))
             });
             if full {
-                info.ptMinTrackSize = POINT { x: 890, y: 630 };
+                let scale = window_scale(window, false);
+                info.ptMinTrackSize = POINT {
+                    x: scale.px(890),
+                    y: scale.px(630),
+                };
             }
             return 0;
+        }
+        WM_SYSCOMMAND
+            if matches!(wp as u32 & 0xfff0, SC_SIZE | SC_MAXIMIZE) && mini_frame(window) =>
+        {
+            return 0
         }
         WM_COMMAND if (wp >> 16) as u16 == EN_CHANGE as u16 => {
             keyboard::text_changed();
@@ -1213,19 +1679,37 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_CTLCOLOREDIT => {
             let dc = wp as HDC;
-            SetTextColor(dc, rgb(INK));
-            SetBkColor(dc, rgb(INPUT));
-            SetDCBrushColor(dc, rgb(INPUT));
+            let theme = STATE
+                .with(|cell| {
+                    cell.try_borrow()
+                        .ok()
+                        .and_then(|state| state.as_ref().map(|(a, _)| a.theme))
+                })
+                .unwrap_or_default();
+            SetTextColor(dc, rgb(theme.color(INK)));
+            SetBkColor(dc, rgb(theme.color(INPUT)));
+            SetDCBrushColor(dc, rgb(theme.color(INPUT)));
             return GetStockObject(DC_BRUSH) as LRESULT;
         }
         _ => {}
     }
     // Native child controls can re-enter this callback during SetFocus/SetWindowPos.
+    let mut picker = None;
     let handled = STATE.with(|cell| {
         let mut state = cell.try_borrow_mut().ok()?;
         let (app, res) = state.as_mut()?;
-        let point = ((lp as i16) as i32, ((lp >> 16) as i16) as i32);
-        let (w, h) = size(window);
+        let scale = window_scale(window, app.mini);
+        let point = (
+            scale.logical(lp as i16 as i32),
+            scale.logical((lp >> 16) as i16 as i32),
+        );
+        let (pw, ph) = size(window);
+        let (w, h) = if app.mini {
+            MINI
+        } else {
+            let extent = |v: i32| (v * 96 + scale.0 - 1) / scale.0;
+            (extent(pw), extent(ph))
+        };
         if let Some(cmd) =
             keyboard::media_action(msg, wp, lp, app.player.as_ref().is_some_and(|p| p.playing))
         {
@@ -1236,10 +1720,22 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return Some(1);
         }
         match msg {
+            WM_DPICHANGED => {
+                SendMessageW(
+                    app.edit,
+                    WM_SETFONT,
+                    res.font(window_scale(window, false).px(17), 400) as usize,
+                    1,
+                );
+                app.edit_rect = None;
+            }
             WM_PAINT => {
                 let mut ps = PAINTSTRUCT::default();
                 let dc = BeginPaint(window, &mut ps);
-                Canvas::paint(dc, w, h, res, |c| app.layout(c, w, h));
+                Canvas::paint(dc, pw, ph, res, |c| {
+                    c.scale = scale;
+                    app.layout(c, w, h);
+                });
                 EndPaint(window, &ps);
                 return Some(0);
             }
@@ -1328,6 +1824,13 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_LBUTTONUP => {
                 SetFocus(window);
                 app.click(point);
+                picker = app.picker.take().map(|i| (i, app.theme));
+            }
+            WM_MOUSEWHEEL
+                if !app.mini && app.queue.open && queue::panel_rect(w, h).contains(app.mouse) =>
+            {
+                let direction = -((wp >> 16) as i16 as isize).signum();
+                app.queue.scroll = app.queue.scroll.saturating_add_signed(direction);
             }
             WM_MOUSEWHEEL
                 if app.mini || matches!(app.hit(app.mouse), Some((_, Action::Volume))) =>
@@ -1352,7 +1855,8 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
                 match wp as u16 {
                     VK_ESCAPE if app.mini => app.toggle_mini(),
-                    VK_ESCAPE => app.navigate(View::Home, 0),
+                    VK_ESCAPE if app.queue.open => app.queue.open = false,
+                    VK_ESCAPE => app.act(Action::Back),
                     VK_RETURN => app.act(Action::Submit),
                     VK_SPACE => {
                         app.send(Command::Toggle);
@@ -1364,11 +1868,11 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         app.send(Command::Previous);
                     }
                     VK_K if ctrl && !app.mini => {
-                        if matches!(app.view, View::Search(_)) {
+                        if matches!(app.view, View::Search(..)) {
                             SetFocus(app.edit);
                             SendMessageW(app.edit, EM_SETSEL, 0, -1);
                         } else {
-                            app.navigate(View::Search(String::new()), 0);
+                            app.navigate(View::Search(String::new(), Kind::All), 0);
                         }
                     }
                     VK_M if ctrl => app.toggle_mini(),
@@ -1377,15 +1881,40 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             _ => return None,
         }
-        app.sync_edit(size(window).0);
+        app.sync_edit(window_scale(window, false).logical(size(window).0));
         InvalidateRect(window, null(), 0);
         Some(0)
     });
+    // The modal dialog pumps window messages. Release the STATE borrow first.
+    if let Some((i, mut theme)) = picker {
+        use windows_sys::Win32::UI::Controls::Dialogs::*;
+        let mut custom = [0xffffff; 16];
+        custom[..4].copy_from_slice(&theme.0.map(rgb));
+        let mut dialog = CHOOSECOLORW {
+            lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
+            hwndOwner: window,
+            rgbResult: rgb(theme.0[i]),
+            lpCustColors: custom.as_mut_ptr(),
+            Flags: CC_FULLOPEN | CC_RGBINIT,
+            ..Default::default()
+        };
+        if ChooseColorW(&mut dialog) != 0 {
+            theme.0[i] = rgb(dialog.rgbResult);
+            STATE.with(|cell| {
+                if let Some((app, _)) = cell.borrow_mut().as_mut() {
+                    app.apply_theme(theme)
+                }
+            });
+            InvalidateRect(window, null(), 1);
+        }
+    }
     handled.unwrap_or_else(|| DefWindowProcW(window, msg, wp, lp))
 }
 
 pub fn run() {
     unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let initial = display_scale(GetDpiForSystem(), false);
         let mut token = 0;
         let config = GdiplusStartupInput {
             GdiplusVersion: 1,
@@ -1422,8 +1951,8 @@ pub fn run() {
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            1060,
-            736,
+            initial.px(1060),
+            initial.px(736),
             null_mut(),
             null_mut(),
             instance,
@@ -1455,7 +1984,12 @@ pub fn run() {
             null(),
         );
         let mut res = Resources::default();
-        SendMessageW(edit, WM_SETFONT, res.font(17, 400) as usize, 0);
+        SendMessageW(
+            edit,
+            WM_SETFONT,
+            res.font(window_scale(hwnd, false).px(17), 400) as usize,
+            0,
+        );
         SendMessageW(edit, EM_SETLIMITTEXT, 256, 0);
         let mut app = App::new(hwnd, edit);
         app.restoring = app.send(Command::Restore);
@@ -1510,6 +2044,118 @@ mod tests {
     }
 
     #[test]
+    fn mini_scale_preserves_ratio_and_input() {
+        for dpi in 96..=288 {
+            let scale = display_scale(dpi, true);
+            let (w, h) = (scale.px(MINI.0), scale.px(MINI.1));
+            assert_eq!(w * 27, h * 100);
+            assert!((scale.0 - dpi as i32).abs() <= 8);
+            for coord in 0..=MINI.0 {
+                assert_eq!(scale.logical(scale.px(coord)), coord);
+            }
+            assert_eq!(display_scale(dpi, false).0, dpi as i32);
+        }
+    }
+    #[test]
+    fn fixed_mini_window_restores_resizing() {
+        unsafe {
+            let previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let class = wide("Spotirust.TestMini");
+            let instance = GetModuleHandleW(null());
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(event),
+                hInstance: instance,
+                lpszClassName: class.as_ptr(),
+                ..Default::default()
+            };
+            assert_ne!(RegisterClassW(&wc), 0);
+            let hwnd = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                null(),
+                WS_OVERLAPPEDWINDOW,
+                50,
+                50,
+                1060,
+                736,
+                null_mut(),
+                null_mut(),
+                instance,
+                null(),
+            );
+            assert!(!hwnd.is_null());
+            let before = size(hwnd);
+            let mut app = App::new(hwnd, null_mut());
+            app.toggle_mini();
+            let scale = window_scale(hwnd, true);
+            let expected = (scale.px(MINI.0), scale.px(MINI.1));
+            assert_eq!(size(hwnd), expected);
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                0,
+                0,
+                1200,
+                300,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            assert_eq!(size(hwnd), expected);
+            assert_eq!(
+                GetWindowLongW(hwnd, GWL_STYLE) as u32 & (WS_THICKFRAME | WS_MAXIMIZEBOX),
+                0
+            );
+            let mut limits = MINMAXINFO::default();
+            SendMessageW(hwnd, WM_GETMINMAXINFO, 0, &mut limits as *mut _ as isize);
+            assert_eq!(limits.ptMinTrackSize.x, limits.ptMaxTrackSize.x);
+            assert_eq!(limits.ptMinTrackSize.y, limits.ptMaxTrackSize.y);
+            SendMessageW(hwnd, WM_SYSCOMMAND, SC_MAXIMIZE as usize, 0);
+            assert_eq!(size(hwnd), expected);
+            app.toggle_mini();
+            assert_eq!(size(hwnd), before);
+            assert_ne!(GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_THICKFRAME, 0);
+            DestroyWindow(hwnd);
+            UnregisterClassW(class.as_ptr(), instance);
+            SetThreadDpiAwarenessContext(previous);
+        }
+    }
+    #[test]
+    fn denied_account_retries_library_with_saved_session() {
+        let mut app = App::new(null_mut(), null_mut());
+        let (tx, rx) = mpsc::channel();
+        app.inbox = rx;
+        let (web, requests) = mpsc::sync_channel(8);
+        app.web = web;
+        app.solo.mode = Mode::Ready;
+        app.login = true;
+        tx.send((
+            true,
+            Command::Login("a".repeat(32)),
+            Ok(Reply::AccessDenied { registration: true }),
+            true,
+        ))
+        .unwrap();
+        app.tick();
+        assert!(app.saved && !app.connected && !app.show_login());
+        assert_eq!(app.view, View::Account);
+        app.act(Action::Send(Command::Restore));
+        assert!(matches!(requests.try_recv(), Ok(Command::Restore)));
+        tx.send((
+            true,
+            Command::Restore,
+            Ok(Reply::Connected("Ada".into(), vec![], false, String::new())),
+            true,
+        ))
+        .unwrap();
+        app.tick();
+        assert!(app.connected && app.access_denied.is_none());
+        assert_eq!(app.view, View::Lists);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Command::Browse(View::Lists, 0))
+        ));
+    }
+
+    #[test]
     fn account_state_is_restored_and_cleared_with_soloist_active() {
         let mut app = App::new(null_mut(), null_mut());
         let (tx, rx) = mpsc::channel();
@@ -1529,7 +2175,7 @@ mod tests {
         tx.send((
             true,
             Command::Restore,
-            Ok(Reply::Connected("Ada".into(), vec![], false)),
+            Ok(Reply::Connected("Ada".into(), vec![], false, String::new())),
             true,
         ))
         .unwrap();
@@ -1608,7 +2254,7 @@ mod tests {
             .send((
                 true,
                 Command::Restore,
-                Ok(Reply::Connected("Ada".into(), vec![], false)),
+                Ok(Reply::Connected("Ada".into(), vec![], false, String::new())),
                 true,
             ))
             .unwrap();
@@ -1780,7 +2426,7 @@ mod tests {
             GdiFlush();
             assert!(matches!(
                 app.hit((35, 122)),
-                Some((_, Action::Go(View::Search(_))))
+                Some((_, Action::Go(View::Search(..))))
             ));
             if let Some(path) = std::env::var_os("SPOTIRUST_PREVIEW_BGRA") {
                 std::fs::write(
@@ -1789,6 +2435,21 @@ mod tests {
                 )
                 .unwrap();
             }
+            app.click((233, 37));
+            assert_eq!(app.view, View::Settings);
+            let custom = Theme([0x24142a, 0xff8899, 0xffeeee, 0xff7733]);
+            app.apply_theme(custom);
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            GdiFlush();
+            for (i, color) in custom.0.into_iter().enumerate() {
+                let y = 158 + 65 * i as i32;
+                app.click((790, y));
+                assert_eq!(app.picker.take(), Some(i));
+                assert_eq!(GetPixel(dc, 320, y), rgb(color));
+            }
+            assert_eq!(GetPixel(dc, 275, 80), rgb(custom.0[0]));
+            app.click((770, 414));
+            assert_eq!(app.theme, Theme::default());
             app.click((191, 37));
             assert_eq!(app.view, View::Account);
             Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
@@ -1843,7 +2504,7 @@ mod tests {
                     View::Soloist,
                     View::Home,
                     View::Liked,
-                    View::Search(String::new()),
+                    View::Search(String::new(), Kind::All),
                 ] {
                     app.navigate(view, 0);
                     Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
@@ -1854,9 +2515,9 @@ mod tests {
             }
             app.solo.mode = Mode::Off;
             app.click((35, 122));
-            assert_eq!(app.view, View::Search(String::new()));
+            assert_eq!(app.view, View::Search(String::new(), Kind::All));
             for v in [
-                View::Search(String::new()),
+                View::Search(String::new(), Kind::All),
                 View::Liked,
                 View::Lists,
                 View::Account,
@@ -1902,6 +2563,21 @@ mod tests {
                 .collect();
             app.covers.images.insert("cover".into(), Arc::from(cover));
             app.shelf.lists = app.items.clone();
+            app.covers.profile_url = "profile".into();
+            app.covers.images.insert("profile".into(), Arc::from(cover));
+            app.covers.load(&app.items, true);
+            app.view = View::Account;
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            assert_eq!(GetPixel(dc, 191, 37), rgb(0xff0000));
+            assert_eq!(GetPixel(dc, 352, 145), rgb(0xff0000));
+            assert_ne!(GetPixel(dc, 314, 107), rgb(0xff0000));
+            assert!(matches!(
+                app.hit((191, 37)),
+                Some((_, Action::Go(View::Account)))
+            ));
+            app.covers.load_profile(String::new());
+            assert!(app.covers.profile().is_none());
+            app.view = View::Lists;
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
             assert_eq!(GetPixel(dc, 314, 119), rgb(0xff0000));
             assert_eq!(GetPixel(dc, 54, 234), rgb(0xff0000));
@@ -1963,6 +2639,25 @@ mod tests {
                 .insert("album".into(), Arc::from(cover));
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
             assert_eq!(GetPixel(dc, 355, 219), rgb(0xff0000));
+            app.click((749, 217));
+            assert!(matches!(rx.try_recv(),Ok(Command::Enqueue(uri)) if uri=="spotify:track:abc"));
+            app.click((645, 526));
+            assert!(app.queue.open);
+            assert!(app.poll_queue(Instant::now()));
+            assert!(matches!(rx.try_recv(), Ok(Command::Queue)));
+            app.queue.update(app.items.clone());
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            if let Some(path) = std::env::var_os("SPOTIRUST_QUEUE_BGRA") {
+                GdiFlush();
+                std::fs::write(
+                    path,
+                    std::slice::from_raw_parts(pixels.cast::<u8>(), 1044 * 697 * 4),
+                )
+                .unwrap();
+            }
+            assert!(matches!(app.hit((749, 230)), Some((_, Action::QueuePanel))));
+            app.click((814, 190));
+            assert!(!app.queue.open);
             app.navigate(View::Home, 0);
             app.shelf
                 .merge_history((0..8).map(|i| i.to_string()).collect());
@@ -1988,8 +2683,135 @@ mod tests {
                 )
                 .unwrap();
             }
+            app.click((82, 37));
+            assert_eq!(app.view, View::Discover);
+            app.history = [
+                "Ada", "Atlas", "Deniz", "Lale", "Emre", "Ada", "Mavi", "Elif",
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| Item {
+                title: format!("Gece Yolculuğu {i}"),
+                artist: name.into(),
+                artists: vec![(name.to_owned(), name.to_owned())],
+                uri: format!("spotify:track:{i}"),
+                ..Default::default()
+            })
+            .collect();
+            app.fetch_artist_profile(Instant::now());
+            assert!(
+                matches!(rx.try_recv(),Ok(Command::ArtistInfo(uri,name)) if uri=="spotify:artist:Ada" && name=="Ada")
+            );
+            let profile = Item {
+                uri: "spotify:artist:Ada".into(),
+                title: "Ada".into(),
+                art: "portrait".into(),
+                ..Default::default()
+            };
+            app.artist_profiles
+                .insert((profile.uri.clone(), profile.title.clone()), Some(profile));
+            app.track_covers
+                .images
+                .insert("portrait".into(), Arc::from(cover));
+            Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
+            assert_eq!(GetPixel(dc, 314, 163), rgb(0xff0000));
+            assert!(
+                matches!(app.hit((314,163)),Some((_,Action::Item(a))) if a.uri=="spotify:artist:Ada"&&a.art=="portrait")
+            );
+            assert!(
+                matches!(app.hit((345,341)),Some((_,Action::Item(t))) if t.uri=="spotify:track:0")
+            );
+            if let Some(path) = std::env::var_os("SPOTIRUST_DISCOVER_BGRA") {
+                GdiFlush();
+                std::fs::write(
+                    path,
+                    std::slice::from_raw_parts(pixels.cast::<u8>(), 1044 * 697 * 4),
+                )
+                .unwrap();
+            }
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            app.scroll_rows(50);
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            assert!(app.targets.iter().any(
+                |(_, a)| matches!(a,Action::Send(Command::Play(uri)) if uri=="spotify:playlist:7")
+            ));
+            let (web, requests) = mpsc::sync_channel(12);
+            app.web = web;
+            let search = View::Search("Ada".into(), Kind::All);
+            app.navigate(search.clone(), 0);
+            for (uri, y) in [
+                ("spotify:artist:abc", 223),
+                ("spotify:album:rec", 204),
+                ("spotify:track:xyz", 204),
+            ] {
+                app.items = vec![Item {
+                    title: "Ada".into(),
+                    uri: uri.into(),
+                    ..Default::default()
+                }];
+                Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+                if y == 223 {
+                    assert!(matches!(
+                        app.hit((472, 168)),
+                        Some((_, Action::Filter(Kind::Artist)))
+                    ));
+                }
+                app.click((380, y));
+            }
+            assert!(matches!(app.view, View::Album(_)));
+            assert!(requests.try_iter().any(|v|matches!(v,Command::PlayInList(album,song) if album=="spotify:album:rec"&&song=="spotify:track:xyz")));
+            app.act(Action::Back);
+            assert!(matches!(app.view, View::Artist(_)));
+            app.act(Action::Back);
+            assert_eq!(app.view, search);
+            app.player = Some(Player {
+                item: Item {
+                    title: "Kıyı".into(),
+                    album: "Gece".into(),
+                    album_id: "rec".into(),
+                    artist: "Ada, Mavi".into(),
+                    artists: vec![("ada".into(), "Ada".into()), ("mavi".into(), "Mavi".into())],
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            assert!(matches!(
+                app.hit((40, 535)),
+                Some((_, Action::Go(View::Home)))
+            ));
+            app.click((95, 526));
+            assert!(matches!(&app.view,View::Album(a) if a.uri=="spotify:album:rec"));
+            app.click((95, 550));
+            assert!(matches!(&app.view,View::Artist(a) if a.uri=="spotify:artist:ada"));
+            app.click((130, 550));
+            assert!(matches!(&app.view,View::Artist(a) if a.uri=="spotify:artist:mavi"));
             app.history.clear();
             app.disconnect();
+            for playing in [false, true] {
+                app.player = Some(Player {
+                    playing,
+                    ..Default::default()
+                });
+                for (w, h) in [(874, 590), (1044, 697)] {
+                    Canvas::paint(dc, w, h, &mut res, |c| app.layout(c, w, h));
+                    GdiFlush();
+                    let (mut area, mut sx, mut sy) = (0, 0, 0);
+                    for dx in -11..=11 {
+                        for dy in -11..=11 {
+                            let green = (GetPixel(dc, w / 2 + dx, h - 64 + dy) >> 8) & 255;
+                            let weight = 248 - green as i32;
+                            area += weight;
+                            sx += dx * weight;
+                            sy += dy * weight;
+                        }
+                    }
+                    assert!(
+                        area > 20000 && sx.abs() * 2 < area && sy.abs() * 2 < area,
+                        "playing={playing}: {sx},{sy} / {area}"
+                    );
+                }
+            }
             res.prune_images();
             GdiplusShutdown(token);
             app.view = View::Home;
@@ -2020,12 +2842,22 @@ mod tests {
             ));
             assert!(matches!(app.hit((968, 664)), Some((_, Action::Volume))));
             assert_eq!(GetPixel(dc, 968, 660), rgb(GREEN));
+            assert!(matches!(app.hit((676, 633)), Some((_, Action::AddTrack))));
             app.mini = true;
+            app.queue.update(vec![Item {
+                title: "Bir Sonraki Şarkı".into(),
+                ..Default::default()
+            }]);
             app.radio_start = Instant::now() - Duration::from_millis(550);
             Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
             assert!(matches!(app.hit((540, 132)), Some((_, Action::Mini))));
             assert!(matches!(app.hit((79, 144)), Some((_, Action::Volume))));
             assert_eq!(GetPixel(dc, 79, 140), rgb(0x39dfff));
+            app.apply_theme(custom);
+            Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
+            assert_eq!(GetPixel(dc, 79, 140), rgb(custom.0[3]));
+            app.apply_theme(Theme::default());
+            Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
             assert!(matches!(
                 app.hit((67, 81)),
                 Some((_, Action::Send(Command::Toggle)))
@@ -2035,9 +2867,11 @@ mod tests {
                 Some((_, Action::Send(Command::Shuffle(false))))
             ));
             assert!(matches!(
-                app.hit((450, 132)),
+                app.hit((392, 132)),
                 Some((_, Action::Send(Command::Repeat(Repeat::Track))))
             ));
+            assert!(matches!(app.hit((470, 132)), Some((_, Action::AddTrack))));
+            assert!(matches!(app.hit((550, 132)), Some((_, Action::Mini))));
             assert!(matches!(app.hit((300, 98)), Some((_, Action::Seek))));
             if let Some(path) = std::env::var_os("SPOTIRUST_RADIO_BGRA") {
                 GdiFlush();
@@ -2059,6 +2893,38 @@ mod tests {
             };
             assert_ne!(frame(0., true), frame(0.9, true));
             assert_eq!(frame(0., true), frame(0.9, false));
+            for dpi in [120, 144, 168, 192, 240, 288] {
+                let scale = display_scale(dpi, true);
+                let (w, h) = (scale.px(MINI.0), scale.px(MINI.1));
+                info.bmiHeader.biWidth = w;
+                info.bmiHeader.biHeight = -h;
+                let scaled =
+                    CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut pixels, null_mut(), 0);
+                assert!(!scaled.is_null());
+                SelectObject(dc, scaled);
+                Canvas::paint(dc, w, h, &mut res, |c| {
+                    c.scale = scale;
+                    app.layout(c, MINI.0, MINI.1)
+                });
+                assert_eq!(GetPixel(dc, scale.px(79), scale.px(140)), rgb(0x39dfff));
+                assert_eq!(GetPixel(dc, w - 1, 0), rgb(0x78818c));
+                assert!(matches!(
+                    app.hit((scale.logical(w / 2), scale.logical(scale.px(98)))),
+                    Some((_, Action::Seek))
+                ));
+                if dpi == 192 {
+                    if let Some(path) = std::env::var_os("SPOTIRUST_HIDPI_BGRA") {
+                        GdiFlush();
+                        std::fs::write(
+                            path,
+                            std::slice::from_raw_parts(pixels.cast::<u8>(), (w * h * 4) as usize),
+                        )
+                        .unwrap();
+                    }
+                }
+                SelectObject(dc, bmp);
+                DeleteObject(scaled);
+            }
             SelectObject(dc, old);
             DeleteObject(bmp);
             DeleteDC(dc);
