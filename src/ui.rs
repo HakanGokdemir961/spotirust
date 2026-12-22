@@ -18,13 +18,14 @@ mod layout;
 mod offline;
 mod queue;
 mod radio;
+mod system;
 mod volume;
 use crate::theme::{MiniTheme, Theme};
 use soloist::{Event, Mode, Port, Request};
 use windows_sys::Win32::UI::Controls::{EM_SETLIMITTEXT, EM_SETPASSWORDCHAR, EM_SETSEL};
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum SettingsTab {
-    Colors,
+    System,
     MiniThemes,
     MainThemes,
 }
@@ -35,6 +36,10 @@ enum Action {
     Edit(Option<String>),
     Folder,
     StopLocal,
+    Delete(Item),
+    Startup,
+    AutoUpdate,
+    Update,
     ToggleQueue,
     QueuePanel,
     SongLink(Option<usize>),
@@ -257,6 +262,10 @@ struct App {
     client_id: String,
     client_setup: bool,
     theme: Theme,
+    pending_context: Option<(Command, Instant)>,
+    menu_track: Option<(String, POINT)>,
+    confirm: Option<Item>,
+    system: system::Settings,
     settings_tab: SettingsTab,
     editor: editor::Editor,
     offline: offline::Library,
@@ -336,7 +345,11 @@ impl App {
             client_id: crate::vault::configured_client(),
             client_setup: false,
             theme: Theme::load(),
-            settings_tab: SettingsTab::Colors,
+            pending_context: None,
+            menu_track: None,
+            confirm: None,
+            system: Default::default(),
+            settings_tab: SettingsTab::MainThemes,
             editor: Default::default(),
             offline: Default::default(),
             pick_file: None,
@@ -347,6 +360,18 @@ impl App {
         self.notice = Some((msg.into(), Instant::now() + Duration::from_secs(5)));
     }
     fn send(&mut self, cmd: Command) -> bool {
+        if matches!(
+            cmd,
+            Command::Play(_)
+                | Command::PlayInList(..)
+                | Command::Next
+                | Command::Previous
+                | Command::Toggle
+                | Command::Logout
+                | Command::Pause
+        ) {
+            self.pending_context = None;
+        }
         if self.offline.active() && self.local_command(&cmd) {
             return true;
         }
@@ -377,6 +402,20 @@ impl App {
         ) {
             self.pending_shuffle = None;
         }
+        if matches!(cmd, Command::PlayInList(..)) && self.solo.enabled() {
+            if !self.connected || !self.solo.mode.paired() {
+                self.tell("Spotify hesabını bağla ve Soloist’i eşleştir.");
+                return false;
+            }
+            if self.solo.mode == Mode::Ready {
+                if self.solo.tx.try_send(Request::Activate).is_err() {
+                    self.tell("Soloist şu anda meşgul.");
+                    return false;
+                }
+                self.pending_context = Some((cmd, Instant::now() + Duration::from_secs(10)));
+                return true;
+            }
+        }
         if self.solo.enabled()
             && !matches!(
                 cmd,
@@ -389,6 +428,9 @@ impl App {
                     | Command::RemoveTrack { .. }
                     | Command::Renew(_)
                     | Command::Recent
+                    | Command::DeleteList(_)
+                    | Command::AddTo(..)
+                    | Command::PlayInList(..)
                     | Command::ReadPlaylist(_)
                     | Command::WritePlaylist(_)
                     | Command::PlaylistInfo(_)
@@ -765,6 +807,8 @@ impl App {
         if !self.solo.enabled() {
             self.queue = Default::default();
         }
+        self.pending_context = None;
+        self.menu_track = None;
         self.access_denied = None;
         self.last_added = None;
         self.adding = false;
@@ -797,6 +841,23 @@ impl App {
     fn tick(&mut self) -> bool {
         let now = Instant::now();
         let mut dirty = self.solo_events();
+        dirty |= self.system.tick();
+        if let Some((cmd, until)) = self.pending_context.take() {
+            if !self.connected || self.offline.active() || !self.solo.mode.paired() || now >= until
+            {
+                self.track_origin = None;
+                self.tell("Soloist etkinleştirilemedi.");
+                dirty = true
+            } else if self.solo.mode == Mode::Active {
+                if self.web.try_send(cmd).is_err() {
+                    self.track_origin = None;
+                    self.tell("İstek sırası dolu.");
+                }
+                dirty = true
+            } else {
+                self.pending_context = Some((cmd, until))
+            }
+        }
         dirty |= self.local_tick();
         dirty |= self.volume.expire();
         if let Some(rx) = &self.track_covers.pending {
@@ -856,6 +917,9 @@ impl App {
                             | Command::RemoveTrack { .. }
                             | Command::Renew(_)
                             | Command::Recent
+                            | Command::DeleteList(_)
+                            | Command::AddTo(..)
+                            | Command::PlayInList(..)
                             | Command::ReadPlaylist(_)
                             | Command::WritePlaylist(_)
                             | Command::PlaylistInfo(_)
@@ -1010,7 +1074,29 @@ impl App {
                     }
                 }
                 Ok(Reply::Renewed) => self.tell("Spotify izinleri yenilendi."),
+                Ok(Reply::Deleted(id)) => {
+                    self.shelf.lists.retain(|v| v.uri != id);
+                    self.shelf.recent.retain(|v| *v != id);
+                    if self.shelf.last_played.as_ref() == Some(&id) {
+                        self.shelf.last_played = None;
+                    }
+                    if self.shelf.live.as_ref() == Some(&id) {
+                        self.shelf.live = None;
+                    }
+                    if matches!(&self.view,View::Playlist(v) if v.uri==id)
+                        || self.view == View::Lists
+                    {
+                        self.navigate(View::Lists, 0)
+                    }
+                    self.fetch_shelf(0);
+                    self.tell("Liste kitaplığından kaldırıldı.")
+                }
                 Ok(Reply::Added(name)) => {
+                    if let Command::AddTo(_, list) = &cmd {
+                        if matches!(&self.view,View::Playlist(v) if v.uri==list.uri) {
+                            self.navigate(self.view.clone(), 0)
+                        }
+                    }
                     if let Command::Save(track) | Command::Renew(Some(track)) = cmd {
                         let refresh = match (&self.view, &name) {
                             (View::Liked, None) => true,
@@ -1473,12 +1559,22 @@ impl App {
                     self.tell("Şarkı ekleniyor…");
                 }
             }
+            Action::Delete(list) => self.confirm = Some(list),
+            Action::Startup => self.system.toggle_start(),
+            Action::AutoUpdate => self.system.toggle_auto(),
+            Action::Update => self.system.update(),
             Action::PickColor(i) => self.picker = Some(i),
             Action::MiniTheme(mode) => self.apply_theme(Theme(self.theme.0, mode, self.theme.2)),
             Action::MainTheme(mode) => self.apply_theme(Theme(self.theme.0, self.theme.1, mode)),
             Action::SettingsTab(tab) => self.settings_tab = tab,
             Action::ResetColors => {
-                self.apply_theme(Theme(Theme::default().0, self.theme.1, self.theme.2))
+                let mut theme = self.theme;
+                if self.settings_tab == SettingsTab::MiniThemes {
+                    theme.0[3] = theme::BLUE
+                } else {
+                    theme.0[..3].copy_from_slice(&Theme::default().0[..3])
+                }
+                self.apply_theme(theme)
             }
             Action::ToggleHistory => {
                 self.show_tracks = !self.show_tracks;
@@ -1613,7 +1709,7 @@ impl App {
                         _ => None,
                     };
                     let command = match &self.view {
-                        View::Playlist(list) | View::Album(list) if !self.solo.enabled() => {
+                        View::Playlist(list) | View::Album(list) => {
                             Command::PlayInList(list.uri.clone(), item.uri)
                         }
                         _ => Command::Play(item.uri),
@@ -1970,6 +2066,9 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     // Native child controls can re-enter this callback during SetFocus/SetWindowPos.
     let mut picker = None;
     let mut files = None;
+    let mut confirm = None;
+    let mut popup = None;
+    let mut menu = None;
     let handled = STATE.with(|cell| {
         let mut state = cell.try_borrow_mut().ok()?;
         let (app, res) = state.as_mut()?;
@@ -2055,6 +2154,21 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_TIMER => {
                 // Keep processing playback replies even while the window is minimized.
                 let dirty = app.tick();
+                if IsIconic(window) == 0 {
+                    popup = app.system.popup.take();
+                    if !app.shelf.loading && popup.is_none() {
+                        if let Some((uri, pt)) = app.menu_track.take() {
+                            if app.connected {
+                                menu = Some((
+                                    uri,
+                                    pt,
+                                    app.shelf.lists.clone(),
+                                    app.shelf.more && !app.shelf.failed,
+                                ))
+                            }
+                        }
+                    }
+                }
                 let active = keyboard::controls_available(app.solo.mode, app.player.is_some());
                 // Spotify Desktop already publishes its own Windows media session.
                 let status = (active
@@ -2150,9 +2264,36 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     return Some(0);
                 }
             }
+            WM_RBUTTONUP if !app.mini => {
+                let uri = match app.hit(point).map(|(_, a)| a) {
+                    Some(Action::Item(i)) => Some(i.uri),
+                    Some(Action::Send(
+                        Command::Enqueue(uri) | Command::RemoveTrack { uri, .. },
+                    )) => Some(uri),
+                    Some(Action::SongLink(_) | Action::AddTrack) => {
+                        app.player.as_ref().map(|p| p.item.uri.clone())
+                    }
+                    _ => None,
+                };
+                if let Some(uri) = uri.filter(|u| u.starts_with("spotify:track:")) {
+                    if app.connected {
+                        let mut pt = POINT::default();
+                        GetCursorPos(&mut pt);
+                        menu = Some((
+                            uri,
+                            pt,
+                            app.shelf.lists.clone(),
+                            app.shelf.more || app.shelf.loading,
+                        ));
+                    } else {
+                        app.tell("Listeye eklemek için Spotify hesabını bağla.")
+                    }
+                }
+            }
             WM_LBUTTONUP => {
                 SetFocus(window);
                 app.click(point);
+                confirm = app.confirm.take();
                 files = app.pick_file.take();
                 picker = app.picker.take().map(|i| (i, app.theme));
             }
@@ -2225,6 +2366,91 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         Some(0)
     });
     // The modal dialog pumps window messages. Release the STATE borrow first.
+    if let Some(msg) = popup {
+        MessageBoxW(
+            window,
+            wide(&msg).as_ptr(),
+            wide("Spotirust").as_ptr(),
+            MB_OK | MB_ICONINFORMATION,
+        );
+    }
+    if let Some(list) = confirm {
+        let msg=format!("“{}” çalma listesini kitaplığından kaldırmak istiyor musun?\nŞarkılar Spotify’dan silinmez.",list.title);
+        if MessageBoxW(
+            window,
+            wide(&msg).as_ptr(),
+            wide("Çalma listesini sil").as_ptr(),
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+        ) == IDYES
+        {
+            STATE.with(|s| {
+                if let Some((app, _)) = s.borrow_mut().as_mut() {
+                    if app.connected && matches!(&app.view,View::Playlist(v) if v.uri==list.uri) {
+                        app.send(Command::DeleteList(list.uri));
+                    }
+                }
+            })
+        }
+    }
+    if let Some((uri, pt, lists, more)) = menu {
+        let handle = CreatePopupMenu();
+        if !handle.is_null() {
+            AppendMenuW(handle, MF_GRAYED, 0, wide("Çalma listesine ekle").as_ptr());
+            AppendMenuW(handle, MF_SEPARATOR, 0, null());
+            for (i, list) in lists.iter().enumerate() {
+                let label = if list.artist.is_empty() {
+                    list.title.clone()
+                } else {
+                    format!("{}   ·   {}", list.title, list.artist)
+                };
+                AppendMenuW(
+                    handle,
+                    MF_STRING,
+                    i + 1,
+                    wide(&label.replace('&', "&&")).as_ptr(),
+                );
+            }
+            if more {
+                AppendMenuW(
+                    handle,
+                    MF_STRING,
+                    lists.len() + 1,
+                    wide("Diğer listeleri yükle…").as_ptr(),
+                );
+            } else if lists.is_empty() {
+                AppendMenuW(handle, MF_GRAYED, 0, wide("Liste bulunamadı").as_ptr());
+            }
+            let selected = TrackPopupMenu(
+                handle,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                pt.x,
+                pt.y,
+                0,
+                window,
+                null(),
+            ) as usize;
+            DestroyMenu(handle);
+            if selected > 0 {
+                STATE.with(|s| {
+                    if let Some((app, _)) = s.borrow_mut().as_mut() {
+                        if !app.connected {
+                            return;
+                        }
+                        if let Some(list) = lists.get(selected - 1) {
+                            if app.send(Command::AddTo(uri, list.clone())) {
+                                app.tell("Listeye ekleniyor…")
+                            }
+                        } else if more {
+                            app.menu_track = Some((uri, pt));
+                            if app.shelf.more {
+                                app.fetch_shelf(app.shelf.offset + LIMIT)
+                            }
+                        }
+                    }
+                })
+            }
+        }
+    }
     if let Some(audio) = files {
         let paths = editor::choose(window, audio);
         if !paths.is_empty() {
@@ -2377,6 +2603,7 @@ pub fn run() {
         app.editor.description = desc;
         let initialized =
             RoInitialize(windows::Win32::System::WinRT::RO_INIT_SINGLETHREADED).is_ok();
+        app.system.start();
         app.restoring = app.send(Command::Restore);
         STATE.with(|s| s.replace(Some((app, res))));
         SetTimer(hwnd, 1, 200, None);
@@ -2676,6 +2903,32 @@ mod tests {
         );
     }
     #[test]
+    fn playlist_selection_waits_for_active_soloist() {
+        let mut app = App::new(null_mut(), null_mut());
+        let (tx, rx) = mpsc::sync_channel(8);
+        app.solo.tx = tx;
+        app.solo.mode = Mode::Ready;
+        let (web, commands) = mpsc::sync_channel(8);
+        app.web = web;
+        app.connected = true;
+        app.view = View::Playlist(Item {
+            uri: "chosen".into(),
+            ..Default::default()
+        });
+        app.act(Action::Item(Item {
+            uri: "spotify:track:abc".into(),
+            ..Default::default()
+        }));
+        assert!(matches!(rx.try_recv(), Ok(Request::Activate)));
+        assert!(commands.try_recv().is_err());
+        app.solo.mode = Mode::Active;
+        app.tick();
+        assert!(
+            matches!(commands.try_recv(),Ok(Command::PlayInList(id,track)) if id=="chosen" && track=="spotify:track:abc")
+        );
+        assert!(app.pending_context.is_none());
+    }
+    #[test]
     fn soloist_origin_is_consumed_only_for_the_played_track() {
         let mut app = App::new(null_mut(), null_mut());
         let (tx, _rx) = mpsc::sync_channel(8);
@@ -2700,7 +2953,13 @@ mod tests {
             uri: "picked".into(),
             ..Default::default()
         });
+        let (web, commands) = mpsc::sync_channel(8);
+        app.web = web;
+        app.connected = true;
         app.act(Action::Item(p.item.clone()));
+        assert!(
+            matches!(commands.try_recv(), Ok(Command::PlayInList(id,uri)) if id=="picked" && uri=="spotify:track:y")
+        );
         app.observe_playlist(&p);
         assert_eq!(app.last_playlist().map(String::as_str), Some("picked"));
         p.context = "spotify:playlist:later".into();
@@ -3050,9 +3309,7 @@ mod tests {
             app.connected = false;
             app.navigate(View::Settings, 0);
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
-            app.click((710, 96));
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
-            app.click((685, 386));
+            app.click((680, 240));
             assert_eq!(app.theme.2, MiniTheme::Winamp);
             assert_eq!(app.theme.1, MiniTheme::Classic);
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
@@ -3064,54 +3321,29 @@ mod tests {
                 )
                 .unwrap();
             }
-            app.click((340, 96));
-            let custom = Theme(
-                [0x24142a, 0xff8899, 0xffeeee, 0xff7733],
-                MiniTheme::Classic,
-                MiniTheme::Classic,
-            );
-            app.apply_theme(custom);
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
-            GdiFlush();
-            for (i, color) in custom.0.into_iter().enumerate() {
-                let y = 158 + 65 * i as i32;
-                app.click((790, y));
-                assert_eq!(app.picker.take(), Some(i));
-                assert_eq!(GetPixel(dc, 320, y), rgb(color));
+            app.theme.0 = [1, 2, 3, 4];
+            for i in 0..3 {
+                app.click((310 + 185 * i, 380));
+                assert_eq!(app.picker.take(), Some(i as usize));
             }
-            assert_eq!(GetPixel(dc, 275, 80), rgb(custom.0[0]));
-            assert!(!app
+            app.click((740, 320));
+            assert_eq!(app.theme.0, [BG, GREEN, INK, 4]);
+            app.click((745, 96));
+            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            assert!(app
                 .targets
                 .iter()
-                .any(|(_, a)| matches!(a, Action::MiniTheme(_))));
-            app.click((497, 96));
+                .any(|(_, a)| matches!(a, Action::Startup)));
+            app.click((550, 96));
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
-            assert!(!app
-                .targets
-                .iter()
-                .any(|(_, a)| matches!(a, Action::PickColor(_) | Action::ResetColors)));
-            app.click((789, 345));
-            assert_eq!(
-                app.theme,
-                Theme(custom.0, MiniTheme::Spider, MiniTheme::Classic)
-            );
-            app.click((675, 257));
-            assert_eq!(
-                app.theme,
-                Theme(custom.0, MiniTheme::Dolphins, MiniTheme::Classic)
-            );
-            app.click((562, 169));
-            assert_eq!(app.theme, custom);
-            app.click((789, 345));
-            app.click((344, 96));
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
-            app.click((770, 414));
-            assert_eq!(
-                app.theme,
-                Theme(Theme::default().0, MiniTheme::Spider, MiniTheme::Classic)
-            );
+            app.click((355, 240));
+            assert_eq!(app.theme.1, MiniTheme::Spider);
+            assert_eq!(app.theme.2, MiniTheme::Winamp);
+            app.click((315, 386));
+            assert_eq!(app.picker.take(), Some(3));
+            app.click((740, 320));
+            assert_eq!(app.theme.0, Theme::default().0);
             app.apply_theme(Theme::default());
-            app.click((497, 96));
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
             if let Some(path) = std::env::var_os("SPOTIRUST_THEMES_BGRA") {
                 GdiFlush();
@@ -3281,6 +3513,11 @@ mod tests {
                 matches!(rx.try_recv(),Ok(Command::Browse(View::Playlist(list),0)) if list.title=="Liste 4")
             );
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            assert!(matches!(
+                app.hit((421, 160)),
+                Some((_, Action::Edit(Some(_))))
+            ));
+            assert!(matches!(app.hit((466, 160)), Some((_, Action::Delete(_)))));
             assert_eq!(GetPixel(dc, 336, 126), rgb(0xff0000));
             assert_eq!(app.shelf.scroll, 2);
             assert!(
@@ -3533,6 +3770,11 @@ mod tests {
                 Some((_, Action::Transparency))
             ));
             assert_eq!(GetPixel(dc, 70, 130), rgb(0x39dfff));
+            let custom = Theme(
+                [0x24142a, 0xff8899, 0xffeeee, 0xff7733],
+                MiniTheme::Classic,
+                MiniTheme::Classic,
+            );
             app.apply_theme(custom);
             Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
             assert_eq!(GetPixel(dc, 70, 130), rgb(custom.0[3]));

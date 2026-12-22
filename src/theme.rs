@@ -110,6 +110,7 @@ impl Theme {
             BG => bg,
             GREEN => accent,
             INK => ink,
+            0x8cff36 if led != BLUE => led,
             BLUE => led,
             ON_ACCENT => contrast(accent),
             ON_TEXT => contrast(ink),

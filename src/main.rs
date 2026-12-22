@@ -164,6 +164,8 @@ struct SaveTrack {
 }
 #[derive(Clone, Debug)]
 enum Command {
+    DeleteList(String),
+    AddTo(String, Item),
     ReadPlaylist(String),
     WritePlaylist(PlaylistDraft),
     Enqueue(String),
@@ -209,6 +211,7 @@ enum Reply {
     NeedPermission,
     Renewed,
     Added(Option<String>),
+    Deleted(String),
     Removed,
     Player(Option<Player>),
     Page(Page),

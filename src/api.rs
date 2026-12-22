@@ -852,6 +852,32 @@ impl Web {
                 *self = Self::default();
                 return Ok(Reply::Disconnected);
             }
+            Command::DeleteList(id) => {
+                if !valid_id(id) {
+                    return Err(fail("Geçersiz liste."));
+                }
+                self.api(
+                    "DELETE",
+                    &format!("/me/library?uris=spotify%3Aplaylist%3A{id}"),
+                    None,
+                )?;
+                self.session.recent.retain(|v| v != id);
+                self.persist();
+                return Ok(Reply::Deleted(id.clone()));
+            }
+            Command::AddTo(uri, list) => {
+                if !valid_id(&list.uri) || !uri.strip_prefix("spotify:track:").is_some_and(valid_id)
+                {
+                    return Err(fail("Geçersiz parça veya liste."));
+                }
+                let body = format!(r#"{{"uris":["{uri}"]}}"#);
+                self.api(
+                    "POST",
+                    &format!("/playlists/{}/items", list.uri),
+                    Some(&body),
+                )?;
+                return Ok(Reply::Added(Some(list.title.clone())));
+            }
             Command::Enqueue(uri) => {
                 if !uri.strip_prefix("spotify:track:").is_some_and(valid_id) {
                     return Err(fail("Sıraya yalnızca Spotify şarkısı eklenebilir."));
@@ -1127,7 +1153,11 @@ impl Web {
                 } else {
                     None
                 };
-                self.api("PUT", "/me/player/play", Some(&play_body(uri, list)?))?;
+                let body = play_body(uri, list)?;
+                if list.is_some_and(valid_id) {
+                    self.api("PUT", "/me/player/shuffle?state=false", None)?;
+                }
+                self.api("PUT", "/me/player/play", Some(&body))?;
                 self.playing = true;
             }
         }
@@ -1598,6 +1628,39 @@ mod session_tests {
         web.handle(&cmd, &AtomicBool::new(false)).unwrap()
     }
 
+    #[test]
+    fn selected_playlist_context_and_actions() {
+        let mut web = Web {
+            expires: Some(Instant::now() + Duration::from_secs(600)),
+            ..Default::default()
+        };
+        web.responses.extend((0..4).map(|_| (204, String::new())));
+        run(
+            &mut web,
+            Command::PlayInList("abc".into(), "spotify:track:xyz".into()),
+        );
+        assert!(web.writes[0].1.ends_with("/shuffle?state=false"));
+        assert_eq!(
+            web.writes[1].2,
+            r#"{"context_uri":"spotify:playlist:abc","offset":{"uri":"spotify:track:xyz"}}"#
+        );
+        run(
+            &mut web,
+            Command::AddTo(
+                "spotify:track:xyz".into(),
+                Item {
+                    uri: "target".into(),
+                    ..Default::default()
+                },
+            ),
+        );
+        assert!(web.writes[2].1.ends_with("/playlists/target/items"));
+        run(&mut web, Command::DeleteList("abc".into()));
+        assert_eq!(web.writes[3].0, "DELETE");
+        assert!(web.writes[3]
+            .1
+            .ends_with("library?uris=spotify%3Aplaylist%3Aabc"));
+    }
     #[test]
     fn create_edit_cover_and_permissions() {
         let mut web = Web {

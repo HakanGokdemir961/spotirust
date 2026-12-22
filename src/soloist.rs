@@ -41,6 +41,7 @@ pub enum Request {
     Restore,
     Setup(PathBuf, String, Option<String>),
     Disable,
+    Activate,
     Control(Command),
 }
 pub enum Event {
@@ -147,6 +148,17 @@ fn run(rx: Rx<Request>, tx: Tx<Event>) {
                     let _ = tx.send(Event::Saved(false));
                     let _ = tx.send(Event::Mode(Mode::Off));
                 })
+            }
+            Ok(Request::Activate) => {
+                if let Some(session) = current.as_mut() {
+                    if let Some(socket) = session.socket.as_ref() {
+                        if let Err(e) = socket.send(protocol::ACTIVATE) {
+                            let _ = tx.send(Event::Notice(report(e)));
+                        }
+                        session.refresh = Some(Instant::now() + Duration::from_millis(350));
+                    }
+                }
+                Ok(())
             }
             Ok(Request::Control(cmd)) => {
                 if let Some(session) = current.as_mut() {

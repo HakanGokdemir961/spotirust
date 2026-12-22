@@ -137,7 +137,9 @@ impl App {
                 c.fill(Rect(r.0 + 6, 125, 4, 4), LIME)
             }
         }
-        c.theme.0[3] = LIME;
+        if c.theme.0[3] == BLUE {
+            c.theme.0[3] = LIME;
+        }
         self.mini_sliders(c, Rect(316, 118, 272, 36), p.volume);
     }
 }

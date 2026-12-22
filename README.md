@@ -6,13 +6,13 @@ Sol üstteki **Ana sayfa** düğmesi son dinlediğin sanatçıları, şarkılar�
 
 ## Çalma listeleri ve yerel müzik
 
-Sol menüdeki **+** ile yeni bir gizli Spotify listesi oluştur. Bir listeyi açıp **Düzenle** ile adını, açıklamasını ve kapağını değiştirebilirsin. Kapak seçici JPG ve PNG dosyalarını ortadan kare kırpar, Spotify için JPEG olarak hazırlar. Spotify hesabın üzerinde değişiklik yapmaya yetkili olmalı. Mevcut listelerin gizliliği korunur. İlk kapak yüklemesinde tarayıcıda `ugc-image-upload` iznini onaylayıp yeniden **Kaydet** düğmesine basman gerekebilir.
+Sol menüdeki **+** ile yeni bir gizli Spotify listesi oluştur. Bir listeyi açıp kalem simgesiyle adını, açıklamasını ve kapağını değiştirebilirsin. Kapak seçici JPG ve PNG dosyalarını ortadan kare kırpar, Spotify için JPEG olarak hazırlar. Spotify hesabın üzerinde değişiklik yapmaya yetkili olmalı. Mevcut listelerin gizliliği korunur. İlk kapak yüklemesinde tarayıcıda `ugc-image-upload` iznini onaylayıp yeniden **Kaydet** düğmesine basman gerekebilir.
 
 **↓ İndirilenler → Dosya ekle** ile bilgisayarından MP3, WAV, FLAC, M4A, AAC ve WMA parçaları seçebilirsin. Destek, Windows'ta kurulu ses codec'lerine bağlıdır. Dosyalar Windows İndirilenler klasörünün altındaki `Spotirust` klasörüne kopyalanır. Aynı adlı dosyalar atlanır. **Klasörü aç** ile her yerel liste için ayrı bir alt klasör oluşturup müziklerini yerleştir ve **Yenile** düğmesine bas. Şarkı adları için `Sanatçı - Parça.mp3` biçimini kullanabilirsin. Çalmak için bir satıra tıkla. **Spotify’a dön** yerel oynatmayı kapatır.
 
 [Spotify Web API](https://developer.spotify.com/documentation/web-api) tam şarkı dosyaları sağlamaz. Spotify Premium indirmelerini [resmî uygulamada](https://support.spotify.com/us/article/listen-offline/) yönetebilirsin. Bir listenin **Spotify’da aç** bağlantısı seni o listeye götürür.
 
-**Ayarlar → Ana oynatıcı temaları** ve **Mini oynatıcı temaları** sekmelerinden Klasik, Yunuslar, Örümcek ve Winamp seçeneklerini bağımsız seçebilirsin. Ana pencere çizimleri video kullanmaz. **Renkler** sekmesindeki özel seçimler tema renklerinin önüne geçer.
+**Ayarlar → Ana oynatıcı teması** ve **Mini oynatıcı teması** sekmelerinden Klasik, Yunuslar, Örümcek ve Winamp seçeneklerini bağımsız seçebilirsin. Ana pencere çizimleri video kullanmaz. Her sekmenin kendi renk seçenekleri vardır.
 
 ## Arama
 
@@ -58,11 +58,11 @@ Arama sonuçlarında ve kitaplığında fare tekerleğiyle aşağı kaydırdık�
 
 Mini oynatıcıyı taşımak için ekranın düğme ve kaydırıcı olmayan bir yerinden tutup sürükle. Ana pencereye dönmek için Klasik ve Örümcek temalarında sağ alttaki genişletme tuşuna, Yunuslar temasında **DISP** tuşuna bas.
 
-**Ayarlar → Mini oynatıcı temaları → Örümcek** seçeneğinde piksel figürü gece şehrinin üzerinde sallanır. Şarkıyı duraklattığında animasyon da durur. Sağdaki ekolayzır müziğin frekanslarını gösterir.
+**Ayarlar → Mini oynatıcı teması → Örümcek** seçeneğinde piksel figürü gece şehrinin üzerinde sallanır. Şarkıyı duraklattığında animasyon da durur. Sağdaki ekolayzır müziğin frekanslarını gösterir.
 
 Mini oynatıcıdaki hoparlör simgeli çubuk sesi, hemen altındaki dama desenli çubuk şeffaflığı ayarlar. Alt çubuğu sağa sürükledikçe pencere %80’e kadar şeffaflaşır. Çubuğun üzerinde fare tekerleğini de kullanabilirsin. Şeffaflık ana pencereye uygulanmaz.
 
-**Ayarlar → Mini oynatıcı temaları → Yunuslar** seçeneğiyle mini oynatıcıyı oto teybi görünümüne alabilirsin. Soldaki düğmenin halkasını tuttuğunda müzik duraklar. Saat yönünde çevirerek ileri, ters yönde çevirerek geri sarabilirsin. Tam tur 12 saniyedir. Halkayı bıraktığında müzik seçtiğin yerden devam eder. Önceden duraklatılmış bir parça duraklatılmış kalır. Merkeze tıklayarak oynatmayı duraklatabilir veya sürdürebilirsin. Plak efekti bilgisayarın varsayılan ses çıkışında üretilir.
+**Ayarlar → Mini oynatıcı teması → Yunuslar** seçeneğiyle mini oynatıcıyı oto teybi görünümüne alabilirsin. Soldaki düğmenin halkasını tuttuğunda müzik duraklar. Saat yönünde çevirerek ileri, ters yönde çevirerek geri sarabilirsin. Tam tur 12 saniyedir. Halkayı bıraktığında müzik seçtiğin yerden devam eder. Önceden duraklatılmış bir parça duraklatılmış kalır. Merkeze tıklayarak oynatmayı duraklatabilir veya sürdürebilirsin. Plak efekti bilgisayarın varsayılan ses çıkışında üretilir.
 
 **Karıştır** geçerli sırayı karıştırır. **Tekrar** düğmesi sırasıyla listeyi tekrarla, parçayı tekrarla ve kapalı seçeneklerine geçer. Yerel modda bu komutların çalışması Spotify masaüstü oturumunun Windows’a sunduğu denetimlere bağlıdır.
 
@@ -119,7 +119,11 @@ Bu özellik Spotify Web API bağlantısı gerektirir. Ekleme izni eksikse **+** 
 
 ## Tema renkleri
 
-Kitaplığın sağ üstündeki dişli simgesinden **Ayarlar → Renkler** bölümünü aç. Arka plan, vurgu, yazı ve mini oynatıcı renklerini ayrı ayrı seçebilirsin. Bir satıra tıkla, Windows renk seçicisinde rengi belirle ve **Tamam** düğmesine bas. Seçimlerin bu bilgisayarda `%LOCALAPPDATA%\Spotirust\theme.txt` dosyasına kaydedilir. **Renkleri sıfırla** dört rengi birlikte sıfırlar. Mini oynatıcı teması aynı kalır.
+**Ayarlar → Ana oynatıcı teması** bölümünde arka plan, vurgu ve yazı renklerini seçebilirsin. **Mini oynatıcı teması** bölümünde ekran ve ışık rengini değiştirebilirsin. Renkleri sıfırlamak yalnızca o sekmeyi etkiler.
+
+**Ayarlar → Sistem** bölümünde Windows oturum açılışında çalıştırmayı ve otomatik güncellemeyi ayrı ayrı açabilirsin. İkisi de başlangıçta kapalıdır. Spotirust açılışta GitHub üzerinden son kararlı sürümü bir kez kontrol eder. Otomatik güncelleme kapalıysa yeni sürüm bildirimi alırsın. **Güncelle** ile Windows paketini indirip kurabilirsin. Paket boyutu ve SHA-256 özeti doğrulanır. Yeni sürüm bir sonraki açılışta çalışır.
+
+Bir Spotify şarkısına sağ tıklayıp eklemek istediğin listeyi seç. Hedefte yazma iznin yoksa başka listeye kayıt yapılmaz. Liste başlığındaki çöp kutusu onaydan sonra listeyi kitaplığından kaldırır. Liste satırındaki bir şarkıyı başlatmak karışık çalmayı kapatır ve o şarkıdan itibaren listeyi çalar.
 
 ## Kısayollar
 

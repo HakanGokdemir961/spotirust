@@ -1,5 +1,19 @@
 # Sürüm notları
 
+## v0.6.0
+
+### Ayarlar
+
+- **Ana oynatıcı teması** ve **Mini oynatıcı teması** sekmelerinde tema ve renk seçenekleri bir araya geldi. Renkleri her sekmede ayrı sıfırlayabilirsin.
+- **Sistem** sekmesinde Windows açılışında çalıştırmayı ve otomatik güncellemeyi açabilirsin. İki seçenek de başlangıçta kapalıdır.
+- Spotirust her açılışta GitHub’daki son kararlı sürümü bir kez kontrol eder. Otomatik güncelleme kapalıysa yeni sürüm bildirimi alırsın. **Ayarlar → Sistem → Güncelle** ile paketi kurabilirsin. Paket boyutu ve SHA-256 özeti doğrulanır. Yeni sürüm uygulamayı tekrar açtığında çalışır.
+
+### Çalma listeleri
+
+- Listeden bir şarkı seçmek karışık çalmayı kapatır ve seçilen parçadan itibaren liste sırasını izler. Soloist hazır durumdaysa oynatmadan önce etkinleşmesi beklenir.
+- Liste başlığındaki kalemle düzenleme ekranını açabilir, çöp kutusuyla onay verdikten sonra listeyi kitaplığından kaldırabilirsin.
+- Spotify şarkısına sağ tıklayıp eklemek istediğin listeyi seçebilirsin. Hedef liste için yazma iznin olmalı.
+
 ## v0.5.0
 
 ### Kitaplık ve arama
