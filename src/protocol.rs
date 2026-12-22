@@ -217,6 +217,8 @@ fn song(json: &Json) -> Option<Player> {
     Some(Player {
         context: nested(json, "context")
             .map(|o| text(&o, "uri"))
+            .filter(|uri| !uri.is_empty())
+            .or_else(|| nested(json, "context.entity").map(|o| text(&o, "uri")))
             .unwrap_or_default(),
         context_name: nested(json, "context")
             .and_then(|o| name(&o))

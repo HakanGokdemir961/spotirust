@@ -97,7 +97,9 @@ Sıra özelliği Soloist veya Spotify Connect ile çalışır. Windows medya otu
 
 ## Çalan şarkıyı ekleme
 
-Normal ve mini oynatıcıdaki **+** düğmesi çalan şarkıyı son dinlediğin çalma listesi sana aitse o listeye ekler. Liste başka birine aitse veya liste geçmişin yoksa şarkı **Beğenilenler**’e kaydedilir. Yalnızca bir listeyi açmak hedefi değiştirmez. Liste sahibi doğrulanamazsa kayıt yapılmaz.
+Normal ve mini oynatıcıdaki **+** düğmesi çalan şarkıyı son dinlediğin çalma listesi sana aitse o listeye ekler. Başkasının listesini dinlediysen, dinleme geçmişinde liste yoksa veya son liste artık bulunamıyorsa şarkı **Beğenilenler**’e kaydedilir. Sadece bir listeyi açmak hedefi değiştirmez. Liste sahibini doğrulamayı engelleyen bir hata olursa kayıt yapılmaz.
+
+Çalma listesindeki bir şarkıyı kaldırmak için satırın en sağındaki **çöp kutusuna** tıkla. Yalnızca açık liste değişir. İşlem için listeyi düzenleme iznin olmalı. Aynı şarkı listede birden fazla kez varsa Spotify aynı kimlikteki tüm kopyaları kaldırabilir.
 
 Bu özellik Spotify Web API bağlantısı gerektirir. Ekleme izni eksikse **+** düğmesi tarayıcıda Spotify onay ekranını açar. Aynı hesapla onayladığında ilk seçtiğin şarkı için ekleme işlemi bir kez denenir. **Hesap → İzinleri yenile** ile bağlantıyı kesmeden de onay ekranını açabilirsin.
 

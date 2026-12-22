@@ -132,6 +132,12 @@ impl App {
                 let tip = Rect(r.0 - 78, r.1 - 32, 116, 30);
                 c.round(tip, 8, HOVER);
                 c.center(tip, "Sıraya ekle", 14, 600, INK);
+            } else if let Some((r, Action::Send(Command::RemoveTrack { .. }))) =
+                self.hit(self.mouse)
+            {
+                let tip = Rect(r.0 - 143, r.1 - 32, 181, 30);
+                c.round(tip, 8, HOVER);
+                c.center(tip, "Çalma listesinden kaldır", 14, 600, INK);
             }
         }
         if let Some((text, _)) = &self.notice {
@@ -1649,11 +1655,23 @@ impl App {
                 DIM,
             );
             let can_queue = item.uri.starts_with("spotify:track:");
+            let remove = match &self.view {
+                View::Playlist(list) if !history && can_queue => Some(list.uri.clone()),
+                _ => None,
+            };
+            let duration_x = if remove.is_some() { w - 209 } else { w - 98 };
             c.text(
                 Rect(
                     X + width / 2 + 52,
                     yy,
-                    width / 2 - if can_queue { 180 } else { 133 },
+                    width / 2
+                        - if remove.is_some() {
+                            235
+                        } else if can_queue {
+                            180
+                        } else {
+                            133
+                        },
                     54,
                 ),
                 &item.album,
@@ -1664,16 +1682,39 @@ impl App {
             if can_queue {
                 self.enqueue_button(c, Rect(w - 142, yy + 8, 38, 38), &item);
             }
+            if let Some(playlist) = remove {
+                let r = Rect(w - 80, yy + 8, 38, 38);
+                let pending = self
+                    .removing
+                    .as_ref()
+                    .is_some_and(|(id, uri)| *id == playlist && *uri == item.uri);
+                let hover = self.target(
+                    r,
+                    Action::Send(Command::RemoveTrack {
+                        playlist,
+                        uri: item.uri.clone(),
+                    }),
+                );
+                if hover {
+                    c.round(r, 9, 0x49262c);
+                }
+                c.icon(
+                    r,
+                    if pending { "\u{e712}" } else { "\u{e74d}" },
+                    16,
+                    if hover { 0xff9095 } else { DIM },
+                );
+            }
             if item.duration > 0 {
                 c.center(
-                    Rect(w - 98, yy, 60, 54),
+                    Rect(duration_x, yy, 60, 54),
                     &clock(item.duration),
                     14,
                     400,
                     DIM,
                 );
             } else {
-                c.icon(Rect(w - 98, yy, 60, 54), "\u{e76c}", 14, DIM);
+                c.icon(Rect(duration_x, yy, 60, 54), "\u{e76c}", 14, DIM);
             }
         }
     }

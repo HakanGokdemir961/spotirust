@@ -123,6 +123,7 @@ struct Shelf {
     requested: std::collections::HashSet<String>,
     info_pending: bool,
     live: Option<String>,
+    last_played: Option<String>,
     lists: Vec<Item>,
     offset: u32,
     loading: bool,
@@ -167,6 +168,13 @@ impl Shelf {
         }
     }
 }
+struct PlaylistStart {
+    id: String,
+    track: Option<String>,
+    previous: Option<String>,
+    expires: Instant,
+}
+
 struct App {
     queue: queue::Queue,
     back: Vec<View>,
@@ -198,7 +206,9 @@ struct App {
     jog: jog::Jog,
     history: Vec<Item>,
     show_tracks: bool,
-    track_origin: Option<(String, Item)>,
+    track_origin: Option<PlaylistStart>,
+    removing: Option<(String, String)>,
+    playlist_next: u32,
     pending_link: Option<(String, Option<usize>)>,
     adding: bool,
     last_added: Option<SaveTrack>,
@@ -269,6 +279,8 @@ impl App {
             history: vec![],
             show_tracks: false,
             track_origin: None,
+            removing: None,
+            playlist_next: 0,
             pending_link: None,
             adding: false,
             last_added: None,
@@ -315,6 +327,12 @@ impl App {
     fn send(&mut self, cmd: Command) -> bool {
         if matches!(
             cmd,
+            Command::Play(_) | Command::PlayInList(..) | Command::Next | Command::Previous
+        ) {
+            self.track_origin = None;
+        }
+        if matches!(
+            cmd,
             Command::Next
                 | Command::Previous
                 | Command::Shuffle(_)
@@ -343,6 +361,7 @@ impl App {
                     | Command::Browse(..)
                     | Command::Remember(_)
                     | Command::Save(_)
+                    | Command::RemoveTrack { .. }
                     | Command::Renew(_)
                     | Command::Recent
                     | Command::PlaylistInfo(_)
@@ -354,9 +373,24 @@ impl App {
                 self.tell("Soloist ekranında kurulumu ve eşleştirmeyi tamamla.");
                 return false;
             }
+            let playlist = match &cmd {
+                Command::Play(uri) => uri
+                    .strip_prefix("spotify:playlist:")
+                    .filter(|id| api::valid_id(id))
+                    .map(str::to_owned),
+                _ => None,
+            };
             if self.solo.tx.try_send(Request::Control(cmd)).is_err() {
                 self.tell("Soloist şu anda meşgul.");
                 return false;
+            }
+            if let Some(id) = playlist {
+                self.track_origin = Some(PlaylistStart {
+                    id,
+                    track: None,
+                    previous: self.player.as_ref().map(|p| p.item.uri.clone()),
+                    expires: Instant::now() + Duration::from_secs(15),
+                });
             }
             return true;
         }
@@ -376,23 +410,45 @@ impl App {
     }
     fn observe_playlist(&mut self, p: &Player) {
         if !p.playing {
+            // A restored paused session can be newer than Spotify's history.
+            if self.shelf.live.is_none() && p.position > 0 {
+                self.shelf.live = p
+                    .context
+                    .strip_prefix("spotify:playlist:")
+                    .filter(|id| api::valid_id(id))
+                    .map(str::to_owned);
+            }
             return;
         }
-        let source = self
-            .track_origin
-            .as_ref()
-            .filter(|(uri, _)| *uri == p.item.uri)
-            .map(|(_, list)| list);
-        let Some(id) = p
+        let context = p
             .context
             .strip_prefix("spotify:playlist:")
-            .filter(|v| api::valid_id(v))
-            .or_else(|| {
-                source
-                    .filter(|_| p.context.is_empty() || p.context == p.item.uri)
-                    .map(|list| list.uri.as_str())
-            })
-        else {
+            .filter(|v| api::valid_id(v));
+        // Soloist sometimes reports only the track. Wait for the requested
+        // song (or a change after starting a list) before recording its origin.
+        let mut source = None;
+        if let Some(start) = self
+            .track_origin
+            .take()
+            .filter(|s| Instant::now() < s.expires)
+        {
+            let arrived = match &start.track {
+                Some(uri) => uri == &p.item.uri,
+                None => {
+                    context == Some(start.id.as_str())
+                        || (!p.item.uri.is_empty() && start.previous.as_ref() != Some(&p.item.uri))
+                }
+            };
+            if !arrived {
+                self.track_origin = Some(start);
+            } else if p.context.is_empty()
+                || p.context == p.item.uri
+                || p.context.starts_with("spotify:track:")
+            {
+                source = Some(start.id);
+            }
+        }
+        let Some(id) = context.or(source.as_deref()) else {
             return;
         };
         if self.shelf.live.as_deref() == Some(id)
@@ -496,6 +552,7 @@ impl App {
         self.items.clear();
         self.more = false;
         self.offset = offset;
+        self.playlist_next = offset;
         self.scroll = 0;
         self.scroll_pending = 0;
         self.capacity = 0;
@@ -527,7 +584,14 @@ impl App {
                 self.fetch_shelf(self.shelf.offset + LIMIT);
                 return;
             }
-            let next = self.offset + LIMIT;
+            let next = if matches!(self.view, View::Playlist(_)) {
+                if self.removing.is_some() {
+                    return;
+                }
+                self.playlist_next
+            } else {
+                self.offset + LIMIT
+            };
             if self.send(Command::Browse(self.view.clone(), next)) {
                 self.offset = next;
                 self.loading = true;
@@ -597,6 +661,7 @@ impl App {
                 Event::Queued => self.queued(),
                 Event::Saved(v) => self.solo.saved = v,
                 Event::Notice(msg) => {
+                    self.track_origin = None;
                     self.solo.problem = msg.clone();
                     self.tell(msg)
                 }
@@ -673,6 +738,7 @@ impl App {
         self.last_added = None;
         self.adding = false;
         self.track_origin = None;
+        self.removing = None;
         self.shelf = Shelf::default();
         self.pending_shuffle = None;
         self.covers = PlaylistCovers::default();
@@ -714,6 +780,9 @@ impl App {
             }
         }
         while let Ok((remote, cmd, outcome, saved)) = self.inbox.try_recv() {
+            if matches!(cmd, Command::RemoveTrack { .. }) {
+                self.removing = None;
+            }
             if let Command::ArtistInfo(uri, name) = &cmd {
                 self.artist_pending = false;
                 if outcome.is_err() {
@@ -749,6 +818,7 @@ impl App {
                             | Command::Browse(..)
                             | Command::Remember(_)
                             | Command::Save(_)
+                            | Command::RemoveTrack { .. }
                             | Command::Renew(_)
                             | Command::Recent
                             | Command::PlaylistInfo(_)
@@ -840,6 +910,9 @@ impl App {
                     self.updated = now;
                 }
                 Ok(Reply::Page(p)) => {
+                    if let Command::Browse(View::Playlist(_), offset) = &cmd {
+                        self.playlist_next = offset + LIMIT;
+                    }
                     if self.view == View::Lists {
                         self.items.clone_from(&self.shelf.lists);
                     } else {
@@ -914,7 +987,30 @@ impl App {
                         None => "Şarkı Beğenilenler’e eklendi.".into(),
                     });
                 }
-                Ok(Reply::Recent(ids, songs)) => {
+                Ok(Reply::Removed) => {
+                    if let Command::RemoveTrack { playlist, uri } = cmd {
+                        if self
+                            .last_added
+                            .as_ref()
+                            .is_some_and(|t| t.uri == uri && t.playlist.as_ref() == Some(&playlist))
+                        {
+                            self.last_added = None;
+                        }
+                        if matches!(&self.view,View::Playlist(list) if list.uri==playlist) {
+                            let before = self.items.len();
+                            self.items.retain(|item| item.uri != uri);
+                            self.playlist_next = self
+                                .playlist_next
+                                .saturating_sub((before - self.items.len()) as u32);
+                            self.scroll = self
+                                .scroll
+                                .min(self.items.len().saturating_sub(self.capacity));
+                        }
+                        self.tell("Şarkı çalma listesinden kaldırıldı.");
+                    }
+                }
+                Ok(Reply::Recent(ids, songs, last_played)) => {
+                    self.shelf.last_played = last_played;
                     for song in songs {
                         if self.history.len() >= 25 {
                             break;
@@ -954,6 +1050,8 @@ impl App {
                     self.connected = true;
                     if matches!(cmd, Command::Login(_)) {
                         self.shelf = Shelf::default();
+                        self.track_origin = None;
+                        self.last_added = None;
                         self.covers = PlaylistCovers::default();
                     }
                     self.covers.load_profile(photo);
@@ -987,6 +1085,9 @@ impl App {
                 }
                 Ok(Reply::Refresh) => self.next_poll = now + Duration::from_millis(400),
                 Err(e) => {
+                    if matches!(cmd, Command::Play(_) | Command::PlayInList(..)) {
+                        self.track_origin = None;
+                    }
                     if matches!(cmd, Command::Queue) {
                         self.queue.failed();
                         continue;
@@ -1142,10 +1243,7 @@ impl App {
         }
     }
     fn last_playlist(&self) -> Option<&String> {
-        self.shelf
-            .live
-            .as_ref()
-            .or_else(|| self.shelf.recent.first())
+        self.shelf.live.as_ref().or(self.shelf.last_played.as_ref())
     }
     fn added(&self) -> bool {
         self.last_added.as_ref().is_some_and(|last| {
@@ -1236,6 +1334,25 @@ impl App {
                 self.queue.due = None;
             }
             Action::QueuePanel => {}
+            Action::Send(Command::RemoveTrack { playlist, uri }) => {
+                if !self.connected
+                    || !matches!(&self.view, View::Playlist(list) if list.uri==playlist)
+                    || !self.items.iter().any(|item| item.uri == uri)
+                {
+                    return;
+                }
+                if self.removing.is_some() {
+                    self.tell("Önceki kaldırma işlemi tamamlanıyor…");
+                    return;
+                }
+                if self.send(Command::RemoveTrack {
+                    playlist: playlist.clone(),
+                    uri: uri.clone(),
+                }) {
+                    self.removing = Some((playlist, uri));
+                    self.tell("Şarkı listeden kaldırılıyor…");
+                }
+            }
             Action::Send(Command::Enqueue(uri)) => {
                 if self.connected || self.solo.enabled() {
                     if self.send(Command::Enqueue(uri)) {
@@ -1418,7 +1535,12 @@ impl App {
                     self.navigate(View::Playlist(item), 0)
                 } else if (self.connected || self.solo.enabled()) && !item.uri.is_empty() {
                     let origin = match &self.view {
-                        View::Playlist(list) => Some((item.uri.clone(), list.clone())),
+                        View::Playlist(list) => Some(PlaylistStart {
+                            track: Some(item.uri.clone()),
+                            id: list.uri.clone(),
+                            previous: None,
+                            expires: Instant::now() + Duration::from_secs(15),
+                        }),
                         _ => None,
                     };
                     let command = match &self.view {
@@ -2359,6 +2481,114 @@ mod tests {
         assert!(matches!(rx.try_recv(), Ok(Command::Shuffle(false))));
     }
     #[test]
+    fn quick_add_follows_playback_not_open_list_or_cached_order() {
+        let mut app = App::new(null_mut(), null_mut());
+        let (tx, rx) = mpsc::sync_channel(12);
+        app.web = tx;
+        app.connected = true;
+        app.solo.mode = Mode::Ready;
+        app.shelf.merge_history(vec!["cached".into()]);
+        let mut p = Player {
+            playing: true,
+            item: Item {
+                uri: "spotify:track:song".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        app.player = Some(p.clone());
+        app.view = View::Playlist(Item {
+            uri: "viewed".into(),
+            ..Default::default()
+        });
+        app.act(Action::AddTrack);
+        assert!(matches!(rx.try_recv(),Ok(Command::Save(track)) if track.playlist.is_none()));
+        app.adding = false;
+        app.shelf.last_played = Some("history".into());
+        assert_eq!(app.last_playlist().map(String::as_str), Some("history"));
+        p.context = "spotify:playlist:heard".into();
+        app.observe_playlist(&p);
+        p.context = "spotify:album:album".into();
+        app.observe_playlist(&p);
+        app.act(Action::AddTrack);
+        assert!(
+            matches!(rx.try_iter().last(),Some(Command::Save(track)) if track.playlist.as_deref()==Some("heard"))
+        );
+    }
+    #[test]
+    fn soloist_origin_is_consumed_only_for_the_played_track() {
+        let mut app = App::new(null_mut(), null_mut());
+        let (tx, _rx) = mpsc::sync_channel(8);
+        app.solo.tx = tx;
+        app.solo.mode = Mode::Active;
+        let mut p = Player {
+            playing: true,
+            item: Item {
+                uri: "spotify:track:x".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        app.player = Some(p.clone());
+        app.act(Action::Send(Command::Play("spotify:playlist:new".into())));
+        app.observe_playlist(&p);
+        assert!(app.last_playlist().is_none());
+        p.item.uri = "spotify:track:y".into();
+        app.observe_playlist(&p);
+        assert_eq!(app.last_playlist().map(String::as_str), Some("new"));
+        app.view = View::Playlist(Item {
+            uri: "picked".into(),
+            ..Default::default()
+        });
+        app.act(Action::Item(p.item.clone()));
+        app.observe_playlist(&p);
+        assert_eq!(app.last_playlist().map(String::as_str), Some("picked"));
+        p.context = "spotify:playlist:later".into();
+        app.observe_playlist(&p);
+        p.context.clear();
+        app.observe_playlist(&p);
+        assert_eq!(app.last_playlist().map(String::as_str), Some("later"));
+    }
+    #[test]
+    fn removal_waits_for_success_and_preserves_paging() {
+        let mut app = App::new(null_mut(), null_mut());
+        let (tx, rx) = mpsc::sync_channel(8);
+        let (answers, inbox) = mpsc::channel();
+        app.web = tx;
+        app.inbox = inbox;
+        app.connected = true;
+        app.solo.mode = Mode::Active;
+        app.view = View::Playlist(Item {
+            uri: "current".into(),
+            ..Default::default()
+        });
+        app.items = vec![Item {
+            uri: "spotify:track:song".into(),
+            ..Default::default()
+        }];
+        app.playlist_next = LIMIT;
+        let action = Action::Send(Command::RemoveTrack {
+            playlist: "current".into(),
+            uri: app.items[0].uri.clone(),
+        });
+        app.act(action.clone());
+        app.act(action.clone());
+        let cmd = rx.try_recv().unwrap();
+        assert!(matches!(cmd, Command::RemoveTrack { .. }));
+        assert!(rx.try_recv().is_err());
+        assert_eq!(app.items.len(), 1);
+        answers.send((true, cmd, Err(fail("403")), false)).unwrap();
+        app.tick();
+        assert_eq!(app.items.len(), 1);
+        app.act(action);
+        answers
+            .send((true, rx.try_recv().unwrap(), Ok(Reply::Removed), false))
+            .unwrap();
+        app.tick();
+        assert!(app.items.is_empty());
+        assert_eq!(app.playlist_next, LIMIT - 1);
+    }
+    #[test]
     fn last_eight_playlists_are_unique_and_follow_playback() {
         let mut app = App::new(null_mut(), null_mut());
         let mut p = Player {
@@ -2846,6 +3076,9 @@ mod tests {
                 .insert("album".into(), Arc::from(cover));
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
             assert_eq!(GetPixel(dc, 355, 219), rgb(0xff0000));
+            assert!(
+                matches!(app.hit((813,217)),Some((_,Action::Send(Command::RemoveTrack{playlist,uri}))) if playlist=="4" && uri=="spotify:track:abc")
+            );
             app.click((749, 217));
             assert!(matches!(rx.try_recv(),Ok(Command::Enqueue(uri)) if uri=="spotify:track:abc"));
             app.click((645, 526));

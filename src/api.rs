@@ -471,7 +471,7 @@ impl Web {
                 self.scope_denied =
                     data.to_ascii_lowercase().contains("scope") || self.granted.is_none();
                 Err(fail(if url.ends_with("/items") {
-                    "Spotify bu listeye eklemeyi reddetti (403)."
+                    "Bu listeyi düzenleme iznin yok (403)."
                 } else {
                     "Spotify Beğenilenler’e eklemeyi reddetti (403)."
                 }))
@@ -479,6 +479,11 @@ impl Web {
             403 => Err(fail(
                 "Erişim reddedildi. Premium ve uygulama izinlerini kontrol et.",
             )),
+            404 if url.starts_with(&format!("{API}/playlists/"))
+                && url.ends_with("?fields=id,name,owner,public") =>
+            {
+                Ok(None)
+            }
             404 => Err(fail(
                 "İçerik veya cihaz bulunamadı. Spotify'da bir şarkı başlat.",
             )),
@@ -724,13 +729,14 @@ impl Web {
                     .ok_or_else(|| fail("Hesap bulunamadı."))?;
                 self.user_id = string(&me, "id");
             }
-            let list = self
-                .api(
-                    "GET",
-                    &format!("/playlists/{id}?fields=id,name,owner,public"),
-                    None,
-                )?
-                .ok_or_else(|| fail("Son liste bulunamadı."))?;
+            let Some(list) = self.api(
+                "GET",
+                &format!("/playlists/{id}?fields=id,name,owner,public"),
+                None,
+            )?
+            else {
+                return self.save_liked(uri);
+            };
             let owner = list
                 .GetNamedObject(&"owner".into())
                 .map(|o| string(&o, "id"))
@@ -752,6 +758,9 @@ impl Web {
                 return Ok(Reply::Added(Some(string(&list, "name"))));
             }
         }
+        self.save_liked(uri)
+    }
+    fn save_liked(&mut self, uri: &str) -> Result<Reply> {
         if self.missing("user-library-modify") {
             return Ok(Reply::NeedPermission);
         }
@@ -765,6 +774,26 @@ impl Web {
 
     fn execute(&mut self, cmd: &Command, cancel: &AtomicBool) -> Result<Reply> {
         match cmd {
+            Command::RemoveTrack { playlist, uri } => {
+                if !valid_id(playlist) || !uri.strip_prefix("spotify:track:").is_some_and(valid_id)
+                {
+                    return Err(fail("Liste veya şarkı kimliği geçersiz."));
+                }
+                let body = format!(r#"{{"items":[{{"uri":"{uri}"}}]}}"#);
+                self.scope_denied = false;
+                let result = self.api(
+                    "DELETE",
+                    &format!("/playlists/{playlist}/items"),
+                    Some(&body),
+                );
+                if self.scope_denied {
+                    return Err(fail(
+                        "Liste düzenleme izni eksik. Hesap ekranından izinleri yenile.",
+                    ));
+                }
+                result?;
+                return Ok(Reply::Removed);
+            }
             Command::Save(track) => {
                 self.scope_denied = false;
                 let result = self.save_track(track);
@@ -877,6 +906,9 @@ impl Web {
                     .ok()
                     .flatten();
                 let mut ids = data.as_ref().map(recent_ids).unwrap_or_default();
+                // Only Spotify playback history can supply a target here. The
+                // library below also contains cached entries for display.
+                let last_played = ids.first().cloned();
                 let songs = data
                     .as_ref()
                     .and_then(|d| page(d, &View::Liked).ok())
@@ -894,7 +926,7 @@ impl Web {
                     self.session.recent.clone_from(&ids);
                     self.persist();
                 }
-                return Ok(Reply::Recent(ids, songs));
+                return Ok(Reply::Recent(ids, songs, last_played));
             }
             Command::ArtistInfo(uri, name) => {
                 let artist = if let Some(id) = uri
@@ -1280,6 +1312,69 @@ mod session_tests {
     }
 
     #[test]
+    fn remove_targets_only_the_named_playlist_and_track() {
+        let mut web = Web {
+            expires: Some(Instant::now() + Duration::from_secs(600)),
+            ..Default::default()
+        };
+        let remove = |playlist: &str, uri: &str| Command::RemoveTrack {
+            playlist: playlist.into(),
+            uri: uri.into(),
+        };
+        let cancel = AtomicBool::new(false);
+        assert!(web
+            .handle(&remove("abc/other", "spotify:track:song"), &cancel)
+            .is_err());
+        assert!(web
+            .handle(&remove("abc", "spotify:album:fake"), &cancel)
+            .is_err());
+        web.responses
+            .push_back((200, r#"{"snapshot_id":"new"}"#.into()));
+        assert!(matches!(
+            run(&mut web, remove("abc", "spotify:track:song")),
+            Reply::Removed
+        ));
+        assert_eq!(
+            web.writes,
+            [(
+                "DELETE".into(),
+                format!("{API}/playlists/abc/items"),
+                r#"{"items":[{"uri":"spotify:track:song"}]}"#.into()
+            )]
+        );
+        web.responses.push_back((403, "Forbidden".into()));
+        assert!(web
+            .handle(&remove("other", "spotify:track:song"), &cancel)
+            .is_err());
+        assert_eq!(web.writes.len(), 2);
+    }
+    #[test]
+    fn missing_last_playlist_saves_to_liked() {
+        let mut web = Web {
+            user_id: "me".into(),
+            expires: Some(Instant::now() + Duration::from_secs(600)),
+            ..Default::default()
+        };
+        web.responses
+            .extend([(404, String::new()), (204, String::new())]);
+        let track = crate::SaveTrack {
+            playlist: Some("gone".into()),
+            uri: "spotify:track:abc".into(),
+        };
+        assert!(matches!(
+            run(&mut web, Command::Save(track)),
+            Reply::Added(None)
+        ));
+        assert_eq!(
+            web.writes,
+            [(
+                "PUT".into(),
+                format!("{API}/me/library?uris=spotify%3Atrack%3Aabc"),
+                String::new()
+            )]
+        );
+    }
+    #[test]
     fn no_playlist_saves_to_liked_and_rejects_non_tracks() {
         let mut web = Web {
             expires: Some(Instant::now() + Duration::from_secs(600)),
@@ -1452,7 +1547,9 @@ mod session_tests {
             200,
             r#"{"id":"new","name":"Yeni","images":[{"url":"https://i.scdn.co/image/new"}]}"#.into(),
         ));
-        assert!(matches!(run(&mut web,Command::Recent),Reply::Recent(ids,_) if ids==["new","old"]));
+        assert!(
+            matches!(run(&mut web,Command::Recent),Reply::Recent(ids,_,Some(last)) if ids==["new","old"] && last=="new")
+        );
         assert!(
             matches!(run(&mut web,Command::PlaylistInfo("new".into())),Reply::PlaylistInfo(Some(list)) if list.title=="Yeni" && list.art.ends_with("/new"))
         );

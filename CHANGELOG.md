@@ -1,5 +1,17 @@
 # Sürüm notları
 
+## v0.4.2
+
+### Çalma listelerinden şarkı kaldırma
+
+- Şarkı satırının sağındaki çöp kutusuna tıklayarak parçayı açık çalma listesinden kaldırabilirsin. Listeyi düzenleme iznin olmalı. Spotify işlemi onayladığında satır ekrandan kalkar.
+- Aynı şarkı listede birden fazla kez yer alıyorsa aynı kimlikteki tüm kopyalar kaldırılabilir.
+
+### Hızlı ekleme
+
+- Ana ve mini oynatıcıdaki **+** düğmesinin yanlış listeye kayıt yapmasına yol açabilen bir hata düzeltildi. Son dinlediğin çalma listesi sana aitse şarkı o listeye eklenir. Bir listeyi yalnızca açmak hedefi değiştirmez.
+- Son dinlediğin liste başkasına aitse veya son dinlenen liste bulunamıyorsa şarkı **Beğenilenler**’e kaydedilir.
+
 ## v0.4.1
 
 ### Mini oynatıcı
