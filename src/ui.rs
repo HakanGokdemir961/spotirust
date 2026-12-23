@@ -19,6 +19,7 @@ mod offline;
 mod queue;
 mod radio;
 mod system;
+pub(crate) use system::{update_in_place, UPDATE};
 mod volume;
 use crate::theme::{MiniTheme, Theme};
 use soloist::{Event, Mode, Port, Request};

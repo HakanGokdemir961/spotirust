@@ -258,5 +258,8 @@ fn worker(remote: bool, tx: mpsc::Sender<Answer>, cancel: Arc<AtomicBool>) -> Se
     send
 }
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|a| a == ui::UPDATE) {
+        std::process::exit(ui::update_in_place());
+    }
     ui::run()
 }

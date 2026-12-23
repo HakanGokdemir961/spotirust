@@ -123,7 +123,7 @@ Bu özellik Spotify Web API bağlantısı gerektirir. Ekleme izni eksikse **+** 
 
 **Ayarlar → Ana oynatıcı teması** bölümünde arka plan, vurgu ve yazı renklerini seçebilirsin. **Mini oynatıcı teması** bölümünde ekran ve ışık rengini değiştirebilirsin. Renkleri sıfırlamak yalnızca o sekmeyi etkiler.
 
-**Ayarlar → Sistem** bölümünde Windows oturum açılışında çalıştırmayı ve otomatik güncellemeyi ayrı ayrı açabilirsin. İkisi de başlangıçta kapalıdır. Spotirust açılışta GitHub üzerinden son kararlı sürümü bir kez kontrol eder. Otomatik güncelleme kapalıysa yeni sürüm bildirimi alırsın. **Güncelle** ile Windows paketini indirip kurabilirsin. Paket boyutu ve SHA-256 özeti doğrulanır. Yeni sürüm bir sonraki açılışta çalışır.
+**Ayarlar → Sistem** bölümünde Windows oturum açılışında çalıştırmayı ve otomatik güncellemeyi ayrı ayrı açabilirsin. İkisi de başlangıçta kapalıdır. Spotirust açılışta GitHub üzerinden son kararlı sürümü bir kez kontrol eder. Otomatik güncelleme kapalıysa yeni sürüm bildirimi alırsın. **Güncelle** ile Windows paketini indirip kurabilirsin. Paket boyutu ve SHA-256 özeti doğrulanır. Yeni sürüm aynı konumda kalır ve bir sonraki açılışta çalışır. Spotirust `C:\` veya `Program Files` gibi korumalı bir konumdaysa Windows güncelleme için izin ister.
 
 Bir Spotify şarkısına sağ tıklayıp eklemek istediğin listeyi seç. Hedefte yazma iznin yoksa başka listeye kayıt yapılmaz. Liste başlığındaki çöp kutusu onaydan sonra listeyi kitaplığından kaldırır. Liste satırındaki bir şarkıyı başlatmak karışık çalmayı kapatır ve o şarkıdan itibaren listeyi çalar.
 

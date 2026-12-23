@@ -1,5 +1,12 @@
 # Sürüm notları
 
+## v0.7.1
+
+### Güncelleme
+
+- Spotirust artık `C:\` veya `Program Files` gibi korumalı bir konumdayken de güncellenebiliyor. Windows izin penceresini onayladığında yeni sürüm aynı konumda, aynı adla eskisinin yerine geçer. İzin gerekmeyen klasörlerde pencere açılmaz.
+- Güncellemeden kalan eski dosya sonraki açılışta siliniyor.
+
 ## v0.7.0
 
 ### Yeni tema: Retrowave

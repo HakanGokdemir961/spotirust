@@ -12,10 +12,20 @@ use windows::{
     Web::Http::HttpClient,
     Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
 };
-use windows_sys::Win32::System::Registry::*;
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED},
+    System::{
+        Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
+        Registry::*,
+        Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE},
+    },
+    UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW},
+};
 
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const REPO: &str = "HakanGokdemir961/spotirust";
+/// Starts this program only to replace its own file, with administrator rights.
+pub(crate) const UPDATE: &str = "--update";
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 fn startup(enable: Option<bool>) -> Option<bool> {
     let key = wide(RUN);
@@ -158,9 +168,93 @@ fn replace(exe: &Path, data: &[u8], token: &str) -> std::io::Result<()> {
     }
     result
 }
+/// Windows does not let ordinary programs create files in places such as `C:\`.
+fn needs_permission(exe: &Path) -> bool {
+    let probe = exe.with_extension(format!("{}.tmp", std::process::id()));
+    match fs::File::create_new(&probe) {
+        Ok(file) => {
+            drop(file);
+            let _ = fs::remove_file(probe);
+            false
+        }
+        Err(e) => e.kind() == std::io::ErrorKind::PermissionDenied,
+    }
+}
+/// A running program cannot delete its old file, so a later start does it.
+fn clean(exe: &Path) {
+    let (Some(dir), Some(stem)) = (exe.parent(), exe.file_stem().and_then(|s| s.to_str())) else {
+        return;
+    };
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let token = name
+            .to_str()
+            .and_then(|n| n.strip_prefix(stem))
+            .and_then(|n| n.strip_prefix('.'))
+            .and_then(|n| n.strip_suffix(".old"));
+        if token.is_some_and(|t| t.len() == 24 && t.bytes().all(|b| b.is_ascii_hexdigit())) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+/// Asks through the Windows permission prompt. The new process downloads and
+/// verifies the package itself, so no file from here is trusted.
+fn elevate(exe: &Path, window: usize) -> Event {
+    let file = wide(&exe.display().to_string());
+    let (verb, args) = (wide("runas"), wide(UPDATE));
+    unsafe {
+        let com = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) >= 0;
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+            hwnd: window as HWND,
+            lpVerb: verb.as_ptr(),
+            lpFile: file.as_ptr(),
+            lpParameters: args.as_ptr(),
+            nShow: SW_HIDE,
+            ..Default::default()
+        };
+        let event = if ShellExecuteExW(&mut info) == 0 {
+            if GetLastError() == ERROR_CANCELLED {
+                Event::Denied
+            } else {
+                Event::Failed
+            }
+        } else if info.hProcess.is_null() {
+            Event::Failed
+        } else {
+            let mut code = 1;
+            WaitForSingleObject(info.hProcess, INFINITE);
+            let done = GetExitCodeProcess(info.hProcess, &mut code) != 0 && code == 0;
+            CloseHandle(info.hProcess);
+            if done {
+                Event::Installed
+            } else {
+                Event::Failed
+            }
+        };
+        if com {
+            CoUninitialize();
+        }
+        event
+    }
+}
+/// The elevated half of `elevate`; the result is the process exit code.
+pub(crate) fn update_in_place() -> i32 {
+    if let Ok(exe) = std::env::current_exe() {
+        clean(&exe);
+    }
+    let init = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
+    let result = HttpClient::new().and_then(|client| install(&client, &latest(&client)?));
+    if init {
+        unsafe { RoUninitialize() }
+    }
+    i32::from(result.is_err())
+}
 enum Event {
     Found(Release),
     Installed,
+    Denied,
     Failed,
 }
 #[derive(Default)]
@@ -175,6 +269,9 @@ pub(super) struct Settings {
 }
 impl Settings {
     pub fn start(&mut self) {
+        if let Ok(exe) = std::env::current_exe() {
+            clean(&exe);
+        }
         self.startup = startup(None) == Some(true);
         self.auto = pref().is_some_and(|p| p.is_file());
         self.update()
@@ -221,7 +318,14 @@ impl Settings {
         .into();
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
+        let window = unsafe { GetActiveWindow() } as usize;
         std::thread::spawn(move || {
+            if release.is_some() {
+                if let Some(exe) = std::env::current_exe().ok().filter(|p| needs_permission(p)) {
+                    let _ = tx.send(elevate(&exe, window));
+                    return;
+                }
+            }
             let init = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
             let res = HttpClient::new().and_then(|client| match release {
                 Some(r) => install(&client, &r).map(|_| Event::Installed),
@@ -257,6 +361,9 @@ impl Settings {
                 self.installed = true;
                 self.status = "Güncellendi. Uygulamayı yeniden aç.".into();
                 self.popup = Some(self.status.clone())
+            }
+            Event::Denied => {
+                self.status = "İzin verilmedi. Güncelle’ye basıp Windows iznini onayla.".into()
             }
             Event::Failed => {
                 self.status = if self.available() {
@@ -356,6 +463,35 @@ fn verify_live_release() {
     fs::remove_dir(dir).unwrap();
     drop(client);
     unsafe { RoUninitialize() }
+}
+/// Set SPOTIRUST_ELEVATE to an older Spotirust in a folder that needs
+/// administrator rights, then accept the Windows prompt.
+#[test]
+#[ignore = "Shows the Windows permission prompt"]
+fn protected_folder_updates_after_permission() {
+    let exe = PathBuf::from(std::env::var_os("SPOTIRUST_ELEVATE").unwrap());
+    let before = fs::read(&exe).unwrap();
+    assert!(needs_permission(&exe));
+    assert!(matches!(elevate(&exe, 0), Event::Installed));
+    assert!(fs::read(&exe).unwrap() != before);
+}
+#[test]
+fn update_replaces_the_same_file_and_cleans_up() {
+    let dir = std::env::temp_dir().join(format!("spotirust-replace-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let exe = dir.join("spotirust.exe");
+    fs::write(&exe, b"old").unwrap();
+    assert!(!needs_permission(&exe));
+    replace(&exe, b"new", "0123456789abcdef01234567").unwrap();
+    assert_eq!(fs::read(&exe).unwrap(), b"new");
+    let left = dir.join("spotirust.0123456789abcdef01234567.old");
+    let other = dir.join("spotirust.backup.old");
+    fs::write(&left, b"").unwrap();
+    fs::write(&other, b"").unwrap();
+    clean(&exe);
+    assert!(!left.exists() && other.exists() && exe.exists());
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    fs::remove_dir_all(dir).unwrap();
 }
 #[test]
 fn update_versions() {
