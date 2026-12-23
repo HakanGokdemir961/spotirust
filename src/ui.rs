@@ -2167,6 +2167,22 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 InvalidateRect(window, null(), 0);
                 return Some(0);
             }
+            WM_TIMER if wp == 5 => {
+                // Only the banner moves between the regular updates.
+                if IsIconic(window) == 0 && app.player.as_ref().is_some_and(|p| p.playing) {
+                    if let Some(r) = app.banner_rect(w) {
+                        let Rect(x, y, w, h) = scale.rect(r);
+                        let area = RECT {
+                            left: x,
+                            top: y,
+                            right: x + w,
+                            bottom: y + h,
+                        };
+                        InvalidateRect(window, &area, 0);
+                    }
+                }
+                return Some(0);
+            }
             WM_TIMER if wp == 3 => {
                 if !app.volume.animate() {
                     KillTimer(window, 3);
@@ -2645,6 +2661,7 @@ pub fn run() {
         app.restoring = app.send(Command::Restore);
         STATE.with(|s| s.replace(Some((app, res))));
         SetTimer(hwnd, 1, 200, None);
+        SetTimer(hwnd, 5, 50, None);
         ShowWindow(hwnd, SW_SHOWNORMAL);
         let mut message = MSG::default();
         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
@@ -3476,6 +3493,20 @@ mod tests {
                 app.player.as_mut().unwrap().playing = true;
                 app.updated = Instant::now();
                 frame(&mut app, &format!("mini-{mini:?}"), 600, 162);
+            }
+            // The road rolls while the song moves and stops with it.
+            let mut at = |ms, playing, name: &str| {
+                let p = app.player.as_mut().unwrap();
+                (p.position, p.playing) = (ms, playing);
+                app.updated = Instant::now();
+                frame(&mut app, name, 600, 162)
+            };
+            assert!(at(78000, false, "still") == at(78000, false, "still"));
+            assert!(at(78000, false, "still") != at(78350, false, "still"));
+            if std::env::var_os("SPOTIRUST_GALLERY").is_some() {
+                for i in 0..42 {
+                    at(78000 + 50 * i, false, &format!("drive{i:02}"));
+                }
             }
             assert!(matches!(
                 app.hit((285, 131)),

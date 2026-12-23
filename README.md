@@ -62,7 +62,7 @@ Mini oynatıcıyı taşımak için ekranın düğme ve kaydırıcı olmayan bir 
 
 Mini oynatıcıdaki hoparlör simgeli çubuk sesi, hemen altındaki dama desenli çubuk şeffaflığı ayarlar. Alt çubuğu sağa sürükledikçe pencere %80’e kadar şeffaflaşır. Çubuğun üzerinde fare tekerleğini de kullanabilirsin. Şeffaflık ana pencereye uygulanmaz.
 
-**Ayarlar → Mini oynatıcı teması → Retrowave** seçeneğinde gün batımının önündeki neon zemin şarkıyla birlikte akar. Aynı tema ana pencerede de seçilebilir.
+**Ayarlar → Mini oynatıcı teması → Retrowave** seçeneğinde palmiyelerin arasındaki araba gün batımına doğru gider, yol şarkıyla birlikte akar. Aynı tema ana pencerede de seçilebilir.
 
 **Ayarlar → Mini oynatıcı teması → Yunuslar** seçeneğiyle mini oynatıcıyı oto teybi görünümüne alabilirsin. Soldaki düğmenin halkasını tuttuğunda müzik duraklar. Saat yönünde çevirerek ileri, ters yönde çevirerek geri sarabilirsin. Tam tur 12 saniyedir. Halkayı bıraktığında müzik seçtiğin yerden devam eder. Önceden duraklatılmış bir parça duraklatılmış kalır. Merkeze tıklayarak oynatmayı duraklatabilir veya sürdürebilirsin. Plak efekti bilgisayarın varsayılan ses çıkışında üretilir.
 

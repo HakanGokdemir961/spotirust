@@ -446,7 +446,7 @@ impl App {
         ] {
             let r = Rect(x, 17, 31, 15);
             c.fill(r, if on { BLUE } else { 0x0b3049 });
-            c.icon(r, icon, 11, if on { 0x03121e } else { FAINT });
+            c.icon(r, icon, 12, if on { 0x03121e } else { FAINT });
         }
         display::line(
             c,
@@ -567,11 +567,11 @@ impl App {
             ),
             (
                 if self.adding {
-                    "..."
+                    "\u{e712}"
                 } else if added {
-                    "SAVED"
+                    "\u{e73e}"
                 } else {
-                    "+ SAVE"
+                    "\u{e710}"
                 },
                 added,
                 Action::AddTrack,
@@ -600,11 +600,7 @@ impl App {
             );
             c.fill(Rect(r.0 + 30, r.1 + 8, 1, 15), 0x080c12);
             let face = Rect(r.0 + 32, r.1, 70, 28);
-            if label.is_ascii() {
-                c.center(face, label, 12, 800, color);
-            } else {
-                c.icon(face, label, 16, color);
-            }
+            c.icon(face, label, if i == 2 { 21 } else { 17 }, color);
             c.fill(Rect(r.0 + 42, r.1 + 26, 48, 2), color);
         }
     }

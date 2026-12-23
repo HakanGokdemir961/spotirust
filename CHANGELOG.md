@@ -4,7 +4,7 @@
 
 ### Yeni tema: Retrowave
 
-- Ana pencere ve mini oynatıcı için gün batımı, neon ızgara ve pembe-camgöbeği renklerle **Retrowave** teması eklendi.
+- Ana pencere ve mini oynatıcı için gün batımı, palmiyeler ve neon yolda ilerleyen arabayla **Retrowave** teması eklendi. Yol şarkıyla birlikte akar.
 
 ### Ana ekran
 
@@ -16,7 +16,7 @@
 
 ### Mini oynatıcı
 
-- Yunuslar temasında RDM, RPT ve DISP yazılarının yerini karıştırma, tekrar ve genişletme simgeleri aldı.
+- Yunuslar temasında RDM, RPT ve DISP yazılarının yerini karıştırma, tekrar ve genişletme simgeleri aldı. Kaydetme tuşunda büyük bir artı var.
 
 ### Çalma listeleri ve sıra
 

@@ -1,5 +1,7 @@
 use super::*;
 
+const TOP: i32 = 77;
+
 enum Row {
     Banner,
     /// Second half of the banner; a greeting line once the banner scrolled away.
@@ -9,6 +11,9 @@ enum Row {
     Music(Vec<Item>, bool),
 }
 
+fn banner_at(w: i32) -> Rect {
+    Rect(X, TOP + 4, w - X - 32, 112)
+}
 fn greeting() -> &'static str {
     let hour = unsafe {
         let mut now = std::mem::zeroed();
@@ -80,6 +85,11 @@ impl App {
         }
         artists.truncate(8);
         artists
+    }
+    /// Where the moving artwork is, while the home page shows it.
+    pub(in crate::ui) fn banner_rect(&self, w: i32) -> Option<Rect> {
+        let shown = self.view == View::Discover && !self.mini && self.scroll == 0;
+        (shown && !self.history.is_empty()).then(|| banner_at(w))
     }
     fn banner(&mut self, c: &mut Canvas, r: Rect) {
         let Rect(x, y, w, h) = r;
@@ -173,7 +183,7 @@ impl App {
         }
         rows.splice(0..0, [Row::Banner, Row::Greeting]);
         self.home_rows = rows.len();
-        let top = 77;
+        let top = TOP;
         let height = h - 110 - top;
         self.capacity = (height / 60).max(1) as usize;
         self.track_covers.load(songs, false);
@@ -186,7 +196,7 @@ impl App {
         {
             let y = top + 60 * i as i32;
             match row {
-                Row::Banner => self.banner(c, Rect(X, y + 4, width, 112)),
+                Row::Banner => self.banner(c, banner_at(w)),
                 Row::Greeting if i > 0 => (),
                 Row::Greeting => c.text(Rect(X, y + 6, width, 46), greeting(), 26, 700, INK),
                 Row::Heading(title) => {

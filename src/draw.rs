@@ -458,7 +458,121 @@ impl<'a> Canvas<'a> {
     pub fn center(&mut self, r: Rect, text: &str, size: i32, weight: i32, color: u32) {
         self.label(r, text, size, weight, color, DT_CENTER)
     }
+    /// Shuffle, speaker and note are drawn here on a 24-unit grid, so they do
+    /// not depend on the symbol font that is installed.
+    fn drawn_icon(&self, r: Rect, code: &str, size: i32, color: u32) -> bool {
+        type Shape = &'static [(f32, f32)];
+        let (lines, areas): (&[Shape], &[Shape]) = match code {
+            "\u{e8b1}" => (
+                &[
+                    &[
+                        (1.5, 6.5),
+                        (5.5, 6.5),
+                        (8.5, 8.2),
+                        (14., 15.8),
+                        (17., 17.5),
+                        (19., 17.5),
+                    ],
+                    &[(1.5, 17.5), (5.5, 17.5), (8.3, 16.), (9.9, 13.8)],
+                    &[(12.7, 10.), (14.2, 8.), (17., 6.5), (19., 6.5)],
+                ],
+                &[
+                    &[(18., 2.5), (23., 6.5), (18., 10.5)],
+                    &[(18., 13.5), (23., 17.5), (18., 21.5)],
+                ],
+            ),
+            "\u{e767}" => (
+                &[
+                    &[(15.5, 8.5), (17., 12.), (15.5, 15.5)],
+                    &[(18.5, 5.5), (21.5, 12.), (18.5, 18.5)],
+                ],
+                &[&[
+                    (2., 9.),
+                    (6.5, 9.),
+                    (12.5, 3.5),
+                    (12.5, 20.5),
+                    (6.5, 15.),
+                    (2., 15.),
+                ]],
+            ),
+            "\u{e8d6}" => (
+                &[&[(9.5, 18.), (9.5, 5.5), (19.5, 3.5), (19.5, 16.)]],
+                &[
+                    &[
+                        (4., 18.),
+                        (6., 15.5),
+                        (10., 15.8),
+                        (10., 19.),
+                        (7.5, 21.),
+                        (4.5, 20.5),
+                    ],
+                    &[
+                        (14., 16.),
+                        (16., 13.5),
+                        (20., 13.8),
+                        (20., 17.),
+                        (17.5, 19.),
+                        (14.5, 18.5),
+                    ],
+                ],
+            ),
+            _ => return false,
+        };
+        let r = self.scale.rect(r);
+        let unit = self.scale.px(size) as f32 * 1.12 / 24.;
+        let origin = (
+            r.0 as f32 + r.2 as f32 / 2. - 12. * unit,
+            r.1 as f32 + r.3 as f32 / 2. - 12. * unit,
+        );
+        let place = |shape: Shape| {
+            shape
+                .iter()
+                .map(|(x, y)| PointF {
+                    X: origin.0 + x * unit,
+                    Y: origin.1 + y * unit,
+                })
+                .collect::<Vec<_>>()
+        };
+        let argb = 0xff000000 | self.theme.color(color);
+        unsafe {
+            let mut g = null_mut();
+            if GdipCreateFromHDC(self.dc, &mut g) != 0 {
+                return false;
+            }
+            GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+            let mut pen = null_mut();
+            let mut brush = null_mut();
+            let ok = GdipCreatePen1(argb, (2. * unit).max(1.3), UnitPixel, &mut pen) == 0
+                && GdipCreateSolidFill(argb, &mut brush) == 0;
+            if ok {
+                GdipSetPenLineJoin(pen, LineJoinRound);
+                for points in lines.iter().map(|s| place(s)) {
+                    GdipDrawLines(g, pen, points.as_ptr(), points.len() as i32);
+                }
+                for points in areas.iter().map(|s| place(s)) {
+                    GdipFillPolygon(
+                        g,
+                        brush.cast(),
+                        points.as_ptr(),
+                        points.len() as i32,
+                        FillModeWinding,
+                    );
+                }
+            }
+            if !brush.is_null() {
+                GdipDeleteBrush(brush.cast());
+            }
+            if !pen.is_null() {
+                GdipDeletePen(pen);
+            }
+            GdipDeleteGraphics(g);
+            ok
+        }
+    }
     pub fn icon(&mut self, r: Rect, code: &str, size: i32, color: u32) {
+        if self.drawn_icon(r, code, size, color) {
+            return;
+        }
         if self.antialias(color, |g, brush| unsafe {
             let r = self.scale.rect(r);
             let size = self.scale.px(size);
