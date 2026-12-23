@@ -3406,7 +3406,9 @@ mod tests {
                     let file = format!("{name}-{w}x{h}.bgra");
                     std::fs::write(std::path::Path::new(&dir).join(file), data).unwrap();
                 }
-                data.chunks_exact(1044 * 4)
+                data.as_chunks::<{ 1044 * 4 }>()
+                    .0
+                    .iter()
                     .take(h as usize)
                     .flat_map(|row| row[..w as usize * 4].iter().copied())
                     .collect::<Vec<_>>()
