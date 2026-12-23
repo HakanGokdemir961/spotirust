@@ -1,6 +1,22 @@
 # Spotirust
 
-Windows için Rust ile yazılmış Türkçe Spotify arayüzü. v0.2.1 ile Spotify masaüstünü kapatıp sesi resmî Spotify Soloist üzerinden aynı bilgisayardan alabilirsin. Masaüstü kumandası ve Spotify Connect modları da kullanılabilir.
+Windows için Rust ile yazılmış Türkçe Spotify arayüzü. Spotify masaüstünü kapatıp sesi resmî Spotify Soloist üzerinden aynı bilgisayardan alabilirsin. Masaüstü kumandası ve Spotify Connect modları da kullanılabilir.
+
+Sol üstteki **Ana sayfa** düğmesi son dinlediğin sanatçıları, şarkıları ve çalma listelerini açar. Her bölümde en fazla sekiz öğe gösterilir. **Şimdi çalıyor** düğmesiyle oynatıcıya dönebilirsin. Soldaki kitaplık açık kalır. Listeye tıklayarak parçalarını görebilir, kapaktaki oynat simgesiyle listeyi başlatabilirsin.
+
+## Çalma listeleri ve yerel müzik
+
+Sol menüdeki **+** ile yeni bir gizli Spotify listesi oluştur. Bir listeyi açıp kalem simgesiyle adını, açıklamasını ve kapağını değiştirebilirsin. Kapak seçici JPG ve PNG dosyalarını ortadan kare kırpar, Spotify için JPEG olarak hazırlar. Spotify hesabın üzerinde değişiklik yapmaya yetkili olmalı. Mevcut listelerin gizliliği korunur. İlk kapak yüklemesinde tarayıcıda `ugc-image-upload` iznini onaylayıp yeniden **Kaydet** düğmesine basman gerekebilir.
+
+**↓ İndirilenler → Dosya ekle** ile bilgisayarından MP3, WAV, FLAC, M4A, AAC ve WMA parçaları seçebilirsin. Destek, Windows'ta kurulu ses codec'lerine bağlıdır. Dosyalar Windows İndirilenler klasörünün altındaki `Spotirust` klasörüne kopyalanır. Aynı adlı dosyalar atlanır. **Klasörü aç** ile her yerel liste için ayrı bir alt klasör oluşturup müziklerini yerleştir ve **Yenile** düğmesine bas. Şarkı adları için `Sanatçı - Parça.mp3` biçimini kullanabilirsin. Çalmak için bir satıra tıkla. **Spotify’a dön** yerel oynatmayı kapatır.
+
+[Spotify Web API](https://developer.spotify.com/documentation/web-api) tam şarkı dosyaları sağlamaz. Spotify Premium indirmelerini [resmî uygulamada](https://support.spotify.com/us/article/listen-offline/) yönetebilirsin. Bir listenin **Spotify’da aç** bağlantısı seni o listeye götürür.
+
+**Ayarlar → Ana oynatıcı teması** ve **Mini oynatıcı teması** sekmelerinden Klasik, Yunuslar, Örümcek ve Winamp seçeneklerini bağımsız seçebilirsin. Ana pencere çizimleri video kullanmaz. Her sekmenin kendi renk seçenekleri vardır.
+
+## Arama
+
+Üstteki arama çubuğuna tıkla veya **Ctrl+K** ile bir ad yazıp Enter’a bas. **Tümü** sonuçlarını şarkı, sanatçı, albüm veya çalma listesi olarak filtreleyebilirsin. Sanatçıya tıklayarak albümlerini, albüme tıklayarak şarkılarını aç. **Geri** veya Esc ile önceki görünüme dön. Uygulama içindeki katalog ve Spotify geçmişi için Web API erişimi gerekir.
 
 [Windows x64 sürümleri](https://github.com/HakanGokdemir961/spotirust/releases) · [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
 
@@ -8,7 +24,7 @@ Windows için Rust ile yazılmış Türkçe Spotify arayüzü. v0.2.1 ile Spotif
 
 ## Spotify masaüstü kapalıyken dinleme
 
-1. Spotirust’ta **Soloist → İndir ve kur** düğmesine bas. Uygulama Windows x64 ZIP’ini doğrudan Spotify’dan indirir, içindeki `soloist.exe` dosyasını çıkarır ve seçer. Otomatik indirme başarısız olursa **Resmî sayfa** üzerinden paketi indirip çıkar ve **Dosya seç** ile dosyayı göster.
+1. **Kitaplığın** başlığının yanındaki profil simgesine tıkla ve **Soloist → İndir ve kur** düğmesine bas. Uygulama Windows x64 ZIP’ini doğrudan Spotify’dan indirir, içindeki `soloist.exe` dosyasını çıkarır ve seçer. Otomatik indirme başarısız olursa **Resmî sayfa** üzerinden paketi indirip çıkar ve **Dosya seç** ile dosyayı göster.
 2. Premium hesabınla [Soloist API anahtarı](https://developer.spotify.com/dashboard/soloist) oluştur. Anahtarı yalnızca Spotirust’ın Soloist alanına yapıştır ve **Kaydet ve başlat** düğmesine bas. Web API Client ID ayrı bir değerdir.
 3. Telefon ve bilgisayar aynı yerel ağdayken telefonda Spotify’ı aç. Cihaz listesinden **Spotirust**’ı seç. İlk [eşleştirme](https://developer.spotify.com/personal/documentation/soloist/concepts/authentication) tamamlandığında telefondaki uygulamayı kapatabilirsin.
 4. **Ara** alanına bir Spotify parça, albüm, bölüm veya çalma listesi bağlantısı yapıştırıp Enter’a bas. Bağlantıdan çalmak için Web API girişi gerekmez. İsimle arama, beğeniler ve çalma listelerini görüntülemek için **Hesap** bölümünden Web API’yi bağla.
@@ -32,22 +48,82 @@ Windows için Rust ile yazılmış Türkçe Spotify arayüzü. v0.2.1 ile Spotif
 
 | Özellik | Yerel mod | Spotify Connect |
 | --- | --- | --- |
-| Gereksinim | Spotify masaüstü medya oturumu | Kendi Spotify Web API uygulaman ve etkin cihaz |
+| Gereksinim | Spotify masaüstü medya oturumu | Spotify Web API erişimi ve etkin cihaz |
 | Arama | Sonuçlar Spotify’da açılır | Parçalar Spotirust’ta listelenir |
-| Beğeniler ve çalma listeleri | Spotify bağlantıları | Sayfalı, salt okunur görünüm |
+| Beğeniler ve çalma listeleri | Spotify bağlantıları | Aşağı kaydırdıkça yüklenen sonuçlar |
 | Ses düzeyi | Spotify’dan ayarlanır | Destekleyen cihazlarda ses çubuğu |
 | Mini oynatıcı | Var | Var |
 
+Arama sonuçlarında ve kitaplığında fare tekerleğiyle aşağı kaydırdıkça yeni sonuçlar listenin sonuna eklenir. Ses çubuğundaki noktayı sürükleyebilir veya çubuğun üzerinde fare tekerleğini kullanabilirsin. Soloist veya Spotify Connect etkinken Spotirust, Windows’ta kullanılabilen oynat/duraklat, durdur, önceki ve sonraki medya tuşlarını arka planda da dinler. Ses tuşları sistem sesini yönetir.
+
+Mini oynatıcıyı taşımak için ekranın düğme ve kaydırıcı olmayan bir yerinden tutup sürükle. Ana pencereye dönmek için Klasik ve Örümcek temalarında sağ alttaki genişletme tuşuna, Yunuslar temasında **DISP** tuşuna bas.
+
+**Ayarlar → Mini oynatıcı teması → Örümcek** seçeneğinde piksel figürü gece şehrinin üzerinde sallanır. Şarkıyı duraklattığında animasyon da durur. Sağdaki ekolayzır müziğin frekanslarını gösterir.
+
+Mini oynatıcıdaki hoparlör simgeli çubuk sesi, hemen altındaki dama desenli çubuk şeffaflığı ayarlar. Alt çubuğu sağa sürükledikçe pencere %80’e kadar şeffaflaşır. Çubuğun üzerinde fare tekerleğini de kullanabilirsin. Şeffaflık ana pencereye uygulanmaz.
+
+**Ayarlar → Mini oynatıcı teması → Yunuslar** seçeneğiyle mini oynatıcıyı oto teybi görünümüne alabilirsin. Soldaki düğmenin halkasını tuttuğunda müzik duraklar. Saat yönünde çevirerek ileri, ters yönde çevirerek geri sarabilirsin. Tam tur 12 saniyedir. Halkayı bıraktığında müzik seçtiğin yerden devam eder. Önceden duraklatılmış bir parça duraklatılmış kalır. Merkeze tıklayarak oynatmayı duraklatabilir veya sürdürebilirsin. Plak efekti bilgisayarın varsayılan ses çıkışında üretilir.
+
+**Karıştır** geçerli sırayı karıştırır. **Tekrar** düğmesi sırasıyla listeyi tekrarla, parçayı tekrarla ve kapalı seçeneklerine geçer. Yerel modda bu komutların çalışması Spotify masaüstü oturumunun Windows’a sunduğu denetimlere bağlıdır.
+
+Çalma listesini doğrudan başlatmak için kapağındaki **▶** simgesine tıkla. Kartın geri kalanı listeyi açar. Liste başlığının yanındaki karıştır simgesi seçtiğin listeyi karışık çalar. Liste zaten çalıyorsa karıştırmayı açar veya kapatır.
+
+**Ctrl + M** ile mini radyoyu açabilirsin. Sol kadran oynatır veya duraklatır. **RDM** karıştırır, **RPT** tekrarı değiştirir. Ses düzeyini destekleyen cihazlarda kadranın altındaki çubuğu veya fare tekerleğini kullanabilirsin.
+
+Mavi çubuklar bu bilgisayarda Soloist veya Spotify masaüstünün çaldığı sesin frekans dağılımını soldan sağa bastan tize gösterir. Mini oynatıcı açıkken Windows işlem bazlı ses yakalama özelliğiyle 30 bant ölçülür. Mikrofon kullanılmaz ve ses diske kaydedilmez. Ses başka bir cihazdaysa veya Windows ses verisini sunmuyorsa gösterge boş kalır.
+
+**Son dinlediğin listeler** bölümünde son sekiz farklı çalma listesi yer alır. Çalma başladığında liste kitaplığın en üstüne taşınır. **Son şarkılar** düğmesi bu oturumdaki parça geçmişini gösterir. Liste içindeki şarkı adlarının yanında albüm kapakları görünür.
+
+Spotirust en fazla sekiz liste kimliğini şifreli Web API oturumuyla birlikte saklar. Bağlantıyı kestiğinde bu kayıt da silinir. Önceki sürümden gelen bağlantılarda yeni dinlemelerle geçmiş oluşur. Spotify’daki önceki dinlemeleri de almak için hesabını yeniden bağlayıp dinleme geçmişi iznini verebilirsin. Uygulama son 50 parçada Spotify’ın bildirdiği liste bilgilerini kullanır.
+
 ## Hesap bağlantısı
 
-Yerel mod ek geliştirici ayarı istemez. Uygulama içinde arama ve kitaplık için [Personal erişim koşullarını](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers) kontrol et. Uygulama sahibi için Premium gerekir.
+Spotify profil fotoğrafın sol üstte ve **Hesap** sayfasında görünür. Fotoğraf arka planda yüklenir ve yalnızca bellekte tutulur. Spotify bir fotoğraf döndürmezse hesap simgesi görünür.
+
+**Hesap → Spotify ile giriş yap** düğmesine bas. Spotirust, Spotify’ın resmi sayfasını Google Chrome’da, Chrome açılamazsa varsayılan tarayıcıda açar. Spotify hesabınla giriş yapıp izinleri onayladıktan sonra Spotirust’a dön. Tarayıcıdaki Spotify oturumun açıksa yeniden şifre girmen gerekmeyebilir.
+
+[Spotify erişim kurallarına](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers) göre Personal uygulamasının sahibi Premium kullanmalıdır. Sahibi dışında en fazla beş hesap Dashboard’daki **User Management** listesine eklenebilir. Tüm Spotify kullanıcılarına erişim için Business onayı gerekir.
+
+Girişten sonra yalnızca çalan şarkı görünüyorsa **Hesap** ekranını kontrol et. Windows medya oturumu, Spotify kitaplığına erişim olmadan da çalan şarkıyı gösterebilir. Spotify 403 döndürürse uygulama sahibi [User Management](https://developer.spotify.com/personal/documentation/web-api/concepts/user-management) bölümünde dinleyicinin Spotify hesabında kullandığı e-posta adresinin doğru eklendiğini kontrol etmelidir. Ardından **Tekrar dene** ile kitaplığı yeniden yükle.
+
+### Kendi uygulamanı kullanmak istersen
+
+Hazır Client ID içermeyen derlemelerde veya farklı bir uygulamaya bağlanmak için bu adımları izle.
 
 1. [Dashboard](https://developer.spotify.com/dashboard) üzerinden kendi kişisel Web API uygulamanı oluştur.
 2. **Redirect URIs** alanına tam olarak `http://127.0.0.1:43821/callback` ekleyip kaydet.
-3. Spotirust’ta **Hesap** ekranına yalnızca **Client ID** değerini yapıştır. İstersen `SPOTIFY_CLIENT_ID` ortam değişkenini de kullanabilirsin.
+3. Spotirust’ta **Hesap → Bağlantı ayarları** ekranına yalnızca **Client ID** değerini yapıştır. İstersen `SPOTIFY_CLIENT_ID` ortam değişkenini de kullanabilirsin.
 4. **Bağlan** düğmesine bas ve tarayıcıda Spotify izinlerini inceleyip onayla. Spotify’da bir cihaz etkinleştir. Listede bir parçaya tıklamak o cihazda tek parçalık oynatma başlatır.
 
-Giriş [Authorization Code + PKCE](https://developer.spotify.com/personal/documentation/web-api/concepts/authorization-code-pkce-flow) kullanır. Client Secret veya parola girme. Web API oturum anahtarları ve en fazla 25 parçalık geçmiş yalnızca bellekte tutulur. Hesap bağlantısını kesmek Web API oturumunu temizler. Soloist ayrı yönetilir. Kalıcı izinleri [Spotify hesabından](https://www.spotify.com/account/apps/) kaldırabilirsin.
+Giriş [Authorization Code + PKCE](https://developer.spotify.com/personal/documentation/web-api/concepts/authorization-code-pkce-flow) kullanır. Client Secret veya parola girme. İlk başarılı bağlantıdan sonra Spotirust, Client ID, yenileme anahtarı ve varsa profil adını bu bilgisayarda geçerli Windows kullanıcısına bağlı olarak DPAPI ile şifreler ve `%LOCALAPPDATA%\Spotirust\spotify-session.bin` dosyasına kaydeder. Erişim anahtarı ve en fazla 25 parçalık geçmiş yalnızca bellekte tutulur.
+
+Sonraki açılışlarda uygulama kayıtlı hesabı otomatik bağlar. İnternet yoksa kayıt korunur ve bağlantı 30 saniyede bir yeniden denenir. Spotify izni sona erdiğinde veya iptal edildiğinde tekrar giriş gerekir. Paylaşılan Windows oturumlarında uygulamayı açan diğer kişiler kayıtlı hesabı kullanabilir. Hesabı değiştirmek veya kaydı silmek için **Hesap → Bağlantıyı kes** seçeneğini kullan. Soloist ayrı yönetilir. Kalıcı izinleri [Spotify hesabından](https://www.spotify.com/account/apps/) kaldırabilirsin.
+
+Dağıtım için derleme sırasında `SPOTIRUST_CLIENT_ID` ortam değişkenine uygulamanın herkese açık Client ID değerini ver. Çalışırken önce `SPOTIFY_CLIENT_ID`, sonra son başarılı bağlantının uygulama kimliği, en son derlemeye eklenen kimlik kullanılır. Çıkıştan sonra `%LOCALAPPDATA%\Spotirust\spotify-session.client` içinde yalnızca herkese açık uygulama kimliği kalır.
+
+Ana oynatıcının sol altındaki şarkı adına tıklayarak albümü, sanatçı adına tıklayarak sanatçı sayfasını açabilirsin. Birden fazla sanatçı varsa her ad ayrı çalışır. Kapak görseli **Şimdi çalıyor** ekranını açar.
+
+## Oynatma sırası
+
+Şarkı satırında veya ana sayfadaki şarkı kartında çizgili **+** simgesine basarak parçayı Spotify sırasına ekle. Alttaki **Sıra** düğmesi yaklaşan parçaları gösterir. Panelin üzerinde fare tekerleğiyle gezebilir, Esc ile kapatabilirsin. Mini oynatıcının içerik alanı %100 ölçekte 600 × 162 pikseldir. Windows ölçeği değiştiğinde 100:27 oranı korunur. Pencere elle boyutlandırılamaz. Üst satırda **SIRADA** yazısının yanında bir sonraki parçanın adı görünür.
+
+Sıra özelliği Soloist veya Spotify Connect ile çalışır. Windows medya oturumu tek başına Spotify sırasına erişemez.
+
+## Çalan şarkıyı ekleme
+
+Normal ve mini oynatıcıdaki **+** düğmesi çalan şarkıyı son dinlediğin çalma listesi sana aitse o listeye ekler. Başkasının listesini dinlediysen, dinleme geçmişinde liste yoksa veya son liste artık bulunamıyorsa şarkı **Beğenilenler**’e kaydedilir. Sadece bir listeyi açmak hedefi değiştirmez. Liste sahibini doğrulamayı engelleyen bir hata olursa kayıt yapılmaz.
+
+Çalma listesindeki bir şarkıyı kaldırmak için satırın en sağındaki **çöp kutusuna** tıkla. Yalnızca açık liste değişir. İşlem için listeyi düzenleme iznin olmalı. Aynı şarkı listede birden fazla kez varsa Spotify aynı kimlikteki tüm kopyaları kaldırabilir.
+
+Bu özellik Spotify Web API bağlantısı gerektirir. Ekleme izni eksikse **+** düğmesi tarayıcıda Spotify onay ekranını açar. Aynı hesapla onayladığında ilk seçtiğin şarkı için ekleme işlemi bir kez denenir. **Hesap → İzinleri yenile** ile bağlantıyı kesmeden de onay ekranını açabilirsin.
+
+## Tema renkleri
+
+**Ayarlar → Ana oynatıcı teması** bölümünde arka plan, vurgu ve yazı renklerini seçebilirsin. **Mini oynatıcı teması** bölümünde ekran ve ışık rengini değiştirebilirsin. Renkleri sıfırlamak yalnızca o sekmeyi etkiler.
+
+**Ayarlar → Sistem** bölümünde Windows oturum açılışında çalıştırmayı ve otomatik güncellemeyi ayrı ayrı açabilirsin. İkisi de başlangıçta kapalıdır. Spotirust açılışta GitHub üzerinden son kararlı sürümü bir kez kontrol eder. Otomatik güncelleme kapalıysa yeni sürüm bildirimi alırsın. **Güncelle** ile Windows paketini indirip kurabilirsin. Paket boyutu ve SHA-256 özeti doğrulanır. Yeni sürüm bir sonraki açılışta çalışır.
+
+Bir Spotify şarkısına sağ tıklayıp eklemek istediğin listeyi seç. Hedefte yazma iznin yoksa başka listeye kayıt yapılmaz. Liste başlığındaki çöp kutusu onaydan sonra listeyi kitaplığından kaldırır. Liste satırındaki bir şarkıyı başlatmak karışık çalmayı kapatır ve o şarkıdan itibaren listeyi çalar.
 
 ## Kısayollar
 
@@ -95,9 +171,13 @@ Yerel medya oturumunu komut göndermeden sınamak için Spotify’da müzik aç�
 ## Tasarım ve sınırlar
 
 - Arayüz Win32, GDI ve GDI+ kullanır. Ağ ve yerel medya çağrılarını ayrı iş parçacıkları yürütür.
-- Ekran geçişleri, vurgular, bildirimler ve ilerleme çubuğu yumuşak animasyonlarla çizilir. Animasyon zamanlayıcısı yalnızca hareket varken 60 FPS çalışır. Pencere boştayken veya simge durumundayken ek işlemci yükü oluşmaz.
 - Son kapak bellekte yeniden kullanılır. Oynatıcı durumu normalde yerel modda 3, Web API modunda 8 saniyede bir güncellenir. Pencere simge durumundayken bu iki modun periyodik sorguları durur. Soloist modunda yerel WebSocket üzerinden olaylar ve bağlantı durumu takip edilir.
 - Yerel mod yalnızca Windows’un erişime açtığı Spotify masaüstü oturumunu arar. Web tarayıcısı oturumlarını denetlemez. Erişim reddedilirse Hesap ekranından Spotify Connect’i deneyebilirsin.
 - Listelerde müzik parçaları gösterilir. Podcast bölümleri, erişilemeyen öğeler ve Spotify kimliği olmayan yerel dosyalar atlanır. Liste düzenleme desteklenmez.
 
 Kişisel kullanıma yönelik bağımsız projedir. Spotify ile resmî bir bağlantısı yoktur.
+
+Developed with OpenAI Codex
+
+sa
+as

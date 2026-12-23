@@ -41,12 +41,15 @@ pub enum Request {
     Restore,
     Setup(PathBuf, String, Option<String>),
     Disable,
+    Activate,
     Control(Command),
 }
 pub enum Event {
+    Queued,
+    Queue(Vec<Item>),
     Mode(Mode),
     Saved(bool),
-    Player(Option<Player>),
+    Player(Option<Box<Player>>),
     Cover(String, Arc<[u8]>),
     Notice(String),
 }
@@ -146,6 +149,17 @@ fn run(rx: Rx<Request>, tx: Tx<Event>) {
                     let _ = tx.send(Event::Mode(Mode::Off));
                 })
             }
+            Ok(Request::Activate) => {
+                if let Some(session) = current.as_mut() {
+                    if let Some(socket) = session.socket.as_ref() {
+                        if let Err(e) = socket.send(protocol::ACTIVATE) {
+                            let _ = tx.send(Event::Notice(report(e)));
+                        }
+                        session.refresh = Some(Instant::now() + Duration::from_millis(350));
+                    }
+                }
+                Ok(())
+            }
             Ok(Request::Control(cmd)) => {
                 if let Some(session) = current.as_mut() {
                     if let Err(e) = session.control(cmd) {
@@ -235,12 +249,27 @@ impl Session {
         if !self.mode.paired() {
             return Err(fail("Telefondan Spotirust cihazını seç."));
         }
-        let data = protocol::command(&cmd, self.playing)?;
-        if self.mode == Mode::Ready && matches!(cmd, Command::Play(_) | Command::Toggle) {
+        if self.mode == Mode::Ready
+            && matches!(
+                cmd,
+                Command::Play(_) | Command::Toggle | Command::ResumeAt(_)
+            )
+        {
             socket.send(protocol::ACTIVATE)?;
         }
-        socket.send(&data)?;
-        self.refresh = Some(Instant::now() + Duration::from_millis(350));
+        if let Command::ResumeAt(ms) = cmd {
+            socket.send(&protocol::command(&Command::Seek(ms), self.playing)?)?;
+        }
+        if let Command::Repeat(mode) = cmd {
+            for data in protocol::repeat_commands(mode) {
+                socket.send(&data)?;
+            }
+        } else {
+            socket.send(&protocol::command(&cmd, self.playing)?)?;
+        }
+        if !matches!(cmd, Command::Queue) {
+            self.refresh = Some(Instant::now() + Duration::from_millis(350));
+        }
         Ok(())
     }
     fn tick(&mut self, tx: &Tx<Event>) -> Result<()> {
@@ -268,6 +297,12 @@ impl Session {
             };
             self.last_event = now;
             match update {
+                Update::Queued => {
+                    let _ = tx.send(Event::Queued);
+                }
+                Update::Queue(items) => {
+                    let _ = tx.send(Event::Queue(items));
+                }
                 Update::Auth(false, _) => {
                     self.change(Mode::Pairing, tx);
                     self.playing = false;
@@ -281,7 +316,8 @@ impl Session {
                         self.refresh = Some(now)
                     }
                 }
-                Update::Playback(mut player, active) => {
+                Update::Playback(player, active) => {
+                    let mut player = player.map(|p| *p);
                     self.change(if active { Mode::Active } else { Mode::Ready }, tx);
                     if !active {
                         player = None
@@ -293,7 +329,7 @@ impl Session {
                     {
                         self.art = url.to_owned()
                     }
-                    let _ = tx.send(Event::Player(player));
+                    let _ = tx.send(Event::Player(player.map(Box::new)));
                 }
                 Update::Changed => {
                     if self.mode.paired() {

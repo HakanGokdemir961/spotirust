@@ -1,5 +1,186 @@
 use super::*;
 use std::cell::Cell;
+use windows::{
+    Foundation::TypedEventHandler,
+    Media::{
+        MediaPlaybackStatus, SystemMediaTransportControls as Controls,
+        SystemMediaTransportControlsButton as Button,
+        SystemMediaTransportControlsButtonPressedEventArgs as ButtonArgs,
+    },
+    Win32::System::WinRT::ISystemMediaTransportControlsInterop,
+};
+use windows_sys::Win32::System::SystemServices::*;
+
+pub(super) const MEDIA_BUTTON: u32 = WM_APP + 1;
+
+pub(super) fn controls_available(mode: Mode, has_player: bool) -> bool {
+    mode == Mode::Active || (has_player && matches!(mode, Mode::Off | Mode::Ready))
+}
+
+#[test]
+fn background_controls_follow_playback_source() {
+    assert!(controls_available(Mode::Off, true));
+    assert!(!controls_available(Mode::Off, false));
+    assert!(controls_available(Mode::Active, false));
+    assert!(!controls_available(Mode::Pairing, true));
+    let action = |button, playing| {
+        media_action(
+            MEDIA_BUTTON,
+            button_command(button).unwrap() as usize,
+            0,
+            playing,
+        )
+    };
+    assert!(matches!(action(Button::Play, false), Some(Command::Toggle)));
+    assert!(action(Button::Play, true).is_none());
+    assert!(matches!(action(Button::Pause, true), Some(Command::Toggle)));
+    assert!(action(Button::Pause, false).is_none());
+    assert!(matches!(action(Button::Next, true), Some(Command::Next)));
+    assert!(matches!(
+        action(Button::Previous, true),
+        Some(Command::Previous)
+    ));
+    assert!(matches!(action(Button::Stop, true), Some(Command::Toggle)));
+}
+
+fn button_command(button: Button) -> Option<u32> {
+    Some(match button {
+        Button::Play => APPCOMMAND_MEDIA_PLAY,
+        Button::Pause => APPCOMMAND_MEDIA_PAUSE,
+        Button::Stop => APPCOMMAND_MEDIA_STOP,
+        Button::Next => APPCOMMAND_MEDIA_NEXTTRACK,
+        Button::Previous => APPCOMMAND_MEDIA_PREVIOUSTRACK,
+        _ => return None,
+    })
+}
+
+struct Transport {
+    controls: Controls,
+    token: i64,
+    playing: Option<bool>,
+}
+impl Transport {
+    fn attach(window: HWND) -> Result<Self> {
+        let factory = windows::core::factory::<Controls, ISystemMediaTransportControlsInterop>()?;
+        let controls: Controls =
+            unsafe { factory.GetForWindow(windows::Win32::Foundation::HWND(window))? };
+        controls.SetIsPlayEnabled(true)?;
+        controls.SetIsPauseEnabled(true)?;
+        controls.SetIsStopEnabled(true)?;
+        controls.SetIsNextEnabled(true)?;
+        controls.SetIsPreviousEnabled(true)?;
+        let hwnd = window as usize;
+        // WinRT can call back on another thread. Dispatch on the UI thread.
+        let handler = TypedEventHandler::<Controls, ButtonArgs>::new(move |_, args| {
+            if let Some(cmd) = button_command(args.ok()?.Button()?) {
+                unsafe {
+                    PostMessageW(hwnd as HWND, MEDIA_BUTTON, cmd as usize, 0);
+                }
+            }
+            Ok(())
+        });
+        let token = controls.ButtonPressed(&handler)?;
+        let transport = Self {
+            controls,
+            token,
+            playing: None,
+        };
+        transport.controls.SetIsEnabled(true)?;
+        Ok(transport)
+    }
+    fn update(&mut self, playing: bool) {
+        if self.playing != Some(playing) {
+            let status = if playing {
+                MediaPlaybackStatus::Playing
+            } else {
+                MediaPlaybackStatus::Paused
+            };
+            if self.controls.SetPlaybackStatus(status).is_ok() {
+                self.playing = Some(playing);
+            }
+        }
+    }
+}
+impl Drop for Transport {
+    fn drop(&mut self) {
+        let _ = self.controls.RemoveButtonPressed(self.token);
+        let _ = self.controls.SetIsEnabled(false);
+    }
+}
+
+const MEDIA_KEYS: [u16; 4] = [
+    VK_MEDIA_PLAY_PAUSE,
+    VK_MEDIA_NEXT_TRACK,
+    VK_MEDIA_PREV_TRACK,
+    VK_MEDIA_STOP,
+];
+
+#[derive(Default)]
+pub(super) struct MediaKeys {
+    retry: Option<Instant>,
+    transport: Option<Transport>,
+    registered: Vec<u16>,
+}
+impl MediaKeys {
+    pub(super) fn sync(&mut self, window: HWND, active: bool, status: Option<bool>) {
+        if window.is_null() {
+            return;
+        }
+        if !active {
+            self.transport = None;
+            self.retry = None;
+            for key in self.registered.drain(..) {
+                unsafe {
+                    UnregisterHotKey(window, key as i32);
+                }
+            }
+            return;
+        }
+        let now = Instant::now();
+        if self.retry.is_none_or(|deadline| now >= deadline) {
+            for key in MEDIA_KEYS {
+                if !self.registered.contains(&key)
+                    && unsafe { RegisterHotKey(window, key as i32, MOD_NOREPEAT, key as u32) } != 0
+                {
+                    self.registered.push(key);
+                }
+            }
+            if status.is_some() && self.transport.is_none() {
+                self.transport = Transport::attach(window).ok();
+            }
+            self.retry = Some(now + Duration::from_secs(3));
+        }
+        if let Some(playing) = status {
+            if let Some(transport) = &mut self.transport {
+                transport.update(playing);
+            }
+        } else {
+            self.transport = None;
+        }
+    }
+}
+pub(super) fn media_action(msg: u32, wp: WPARAM, lp: LPARAM, playing: bool) -> Option<Command> {
+    let action = match msg {
+        MEDIA_BUTTON => wp as u32,
+        WM_APPCOMMAND => ((lp >> 16) & 0xfff) as u32,
+        WM_HOTKEY | WM_KEYDOWN => match wp as u16 {
+            VK_MEDIA_NEXT_TRACK => APPCOMMAND_MEDIA_NEXTTRACK,
+            VK_MEDIA_PREV_TRACK => APPCOMMAND_MEDIA_PREVIOUSTRACK,
+            VK_MEDIA_PLAY_PAUSE => APPCOMMAND_MEDIA_PLAY_PAUSE,
+            VK_MEDIA_STOP => APPCOMMAND_MEDIA_STOP,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    match action {
+        APPCOMMAND_MEDIA_NEXTTRACK => Some(Command::Next),
+        APPCOMMAND_MEDIA_PREVIOUSTRACK => Some(Command::Previous),
+        APPCOMMAND_MEDIA_PLAY_PAUSE => Some(Command::Toggle),
+        APPCOMMAND_MEDIA_PLAY if !playing => Some(Command::Toggle),
+        APPCOMMAND_MEDIA_STOP | APPCOMMAND_MEDIA_PAUSE if playing => Some(Command::Toggle),
+        _ => None,
+    }
+}
 use windows_sys::Win32::UI::Controls::{
     EM_GETPASSWORDCHAR, EM_GETSEL, EM_REPLACESEL, EM_SCROLLCARET,
 };
@@ -22,6 +203,9 @@ pub(super) unsafe fn handle(window: HWND, edit: HWND, key: u16) -> bool {
     let ctrl = down(VK_CONTROL);
     let shift = down(VK_SHIFT);
     match (ctrl, shift, key) {
+        (_, _, key) if MEDIA_KEYS.contains(&key) => {
+            SendMessageW(window, WM_KEYDOWN, key as usize, 0);
+        }
         (_, _, VK_RETURN | VK_ESCAPE) | (true, false, VK_K | VK_M) => {
             SendMessageW(window, WM_APP, key as usize, 0);
         }

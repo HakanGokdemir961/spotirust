@@ -5,7 +5,11 @@ use windows::core::{IUnknown, Interface};
 use windows_sys::Win32::{
     Foundation::RECT,
     Graphics::{Gdi::*, GdiPlus::*},
-    UI::Shell::SHCreateMemStream,
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{
+        Shell::SHCreateMemStream,
+        WindowsAndMessaging::{DestroyIcon, DrawIconEx, LoadImageW, DI_NORMAL, HICON, IMAGE_ICON},
+    },
 };
 
 pub const BG: u32 = 0x141619;
@@ -24,11 +28,27 @@ pub fn rgb(c: u32) -> u32 {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Rect(pub i32, pub i32, pub i32, pub i32);
+#[derive(Clone, Copy)]
+pub struct Scale(pub i32);
+impl Scale {
+    pub fn px(self, v: i32) -> i32 {
+        (v * self.0 + 48).div_euclid(96)
+    }
+    pub fn logical(self, v: i32) -> i32 {
+        (v * 96 + self.0 / 2).div_euclid(self.0)
+    }
+    pub fn rect(self, Rect(x, y, w, h): Rect) -> Rect {
+        let (left, top) = (self.px(x), self.px(y));
+        Rect(left, top, self.px(x + w) - left, self.px(y + h) - top)
+    }
+}
 impl Rect {
     pub fn contains(self, (x, y): (i32, i32)) -> bool {
         x >= self.0 && y >= self.1 && x < self.0 + self.2 && y < self.1 + self.3
     }
 }
+mod animation;
+
 struct Image {
     data: Arc<[u8]>,
     _stream: IUnknown,
@@ -55,6 +75,77 @@ impl Image {
         }
     }
 }
+pub fn jpeg_cover(data: Arc<[u8]>) -> Option<Arc<[u8]>> {
+    use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
+    let source = Image::new(data)?;
+    unsafe {
+        let (mut w, mut h) = (0, 0);
+        if GdipGetImageWidth(source.image, &mut w) != 0
+            || GdipGetImageHeight(source.image, &mut h) != 0
+            || w.saturating_mul(h) > 48000000
+            || w.min(h) == 0
+        {
+            return None;
+        }
+        let side = w.min(h) as i32;
+        let jpeg = windows_sys::core::GUID::from_u128(0x557cf401_1a04_11d3_9a73_0000f81ef32e);
+        for size in [640, 512, 384] {
+            let raw = SHCreateMemStream(std::ptr::null(), 0);
+            if raw.is_null() {
+                return None;
+            }
+            let stream = IStream::from_raw(raw);
+            let mut bitmap = null_mut();
+            if GdipCreateBitmapFromScan0(size, size, 0, 0x26200a, null_mut(), &mut bitmap) != 0 {
+                return None;
+            }
+            let mut g = null_mut();
+            if GdipGetImageGraphicsContext(bitmap.cast(), &mut g) != 0 {
+                GdipDisposeImage(bitmap.cast());
+                return None;
+            }
+            GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
+            let drawn = GdipDrawImageRectRectI(
+                g,
+                source.image,
+                0,
+                0,
+                size,
+                size,
+                (w as i32 - side) / 2,
+                (h as i32 - side) / 2,
+                side,
+                side,
+                UnitPixel,
+                null_mut(),
+                0,
+                null_mut(),
+            );
+            GdipDeleteGraphics(g);
+            let saved = GdipSaveImageToStream(bitmap.cast(), raw, &jpeg, std::ptr::null());
+            GdipDisposeImage(bitmap.cast());
+            if drawn != 0 || saved != 0 {
+                return None;
+            }
+            stream.Seek(0, STREAM_SEEK_SET, None).ok()?;
+            let mut bytes = vec![0u8; 192 * 1024 + 1];
+            let mut read = 0;
+            stream
+                .Read(
+                    bytes.as_mut_ptr().cast(),
+                    bytes.len() as u32,
+                    Some(&mut read),
+                )
+                .ok()
+                .ok()?;
+            if read > 0 && read < bytes.len() as u32 {
+                bytes.truncate(read as usize);
+                return Some(bytes.into());
+            }
+        }
+    }
+    None
+}
 impl Drop for Image {
     fn drop(&mut self) {
         unsafe {
@@ -64,8 +155,10 @@ impl Drop for Image {
 }
 #[derive(Default)]
 pub struct Resources {
+    display_pixels: Vec<u32>,
+    icons: HashMap<i32, HICON>,
     fonts: HashMap<(i32, i32), HFONT>,
-    image: Option<Image>,
+    images: Vec<Image>,
 }
 impl Resources {
     pub fn font(&mut self, size: i32, weight: i32) -> HFONT {
@@ -93,12 +186,17 @@ impl Resources {
             )
         })
     }
-    pub fn forget_image(&mut self) {
-        self.image = None
+    pub fn prune_images(&mut self) {
+        self.images.retain(|img| Arc::strong_count(&img.data) > 1);
     }
 }
 impl Drop for Resources {
     fn drop(&mut self) {
+        for icon in self.icons.values() {
+            unsafe {
+                DestroyIcon(*icon);
+            }
+        }
         for font in self.fonts.values() {
             unsafe {
                 DeleteObject(*font);
@@ -107,14 +205,11 @@ impl Drop for Resources {
     }
 }
 pub struct Canvas<'a> {
+    pub scale: Scale,
+    pub smooth: bool,
+    pub theme: crate::theme::Theme,
     dc: HDC,
     resources: &'a mut Resources,
-    /// Opacity, 0..=1, applied by blending every color toward `backdrop`.
-    pub fade: f32,
-    /// Color that faded drawing blends into.
-    pub backdrop: u32,
-    /// Vertical offset added to everything drawn, for slide-in effects.
-    pub dy: i32,
 }
 impl<'a> Canvas<'a> {
     pub unsafe fn paint(
@@ -135,13 +230,12 @@ impl<'a> Canvas<'a> {
             SelectObject(dc, GetStockObject(NULL_PEN));
             SetBkMode(dc, TRANSPARENT as i32);
             let mut c = Canvas {
+                scale: Scale(96),
+                smooth: false,
                 dc,
                 resources,
-                fade: 1.,
-                backdrop: BG,
-                dy: 0,
+                theme: Default::default(),
             };
-            c.fill(Rect(0, 0, w, h), BG);
             draw(&mut c);
             BitBlt(target, 0, 0, w, h, dc, 0, 0, SRCCOPY);
             SelectObject(dc, old);
@@ -149,33 +243,43 @@ impl<'a> Canvas<'a> {
         DeleteDC(dc);
         DeleteObject(bmp);
     }
-    /// Runs `draw` with the given opacity and vertical offset, then restores
-    /// the previous values.
-    pub fn layer(&mut self, fade: f32, dy: i32, draw: impl FnOnce(&mut Self)) {
-        let (old_fade, old_dy) = (self.fade, self.dy);
-        self.fade = old_fade * fade.clamp(0., 1.);
-        self.dy = old_dy + dy;
-        draw(self);
-        self.fade = old_fade;
-        self.dy = old_dy;
-    }
-    fn tone(&self, color: u32) -> u32 {
-        if self.fade >= 1. {
-            color
-        } else {
-            crate::ui::mix(self.backdrop, color, self.fade)
+    // Keep the GDI+ graphics lifetime inside each operation so it never
+    // overlaps a GDI draw on the same device context.
+    fn antialias(
+        &self,
+        color: u32,
+        paint: impl FnOnce(*mut GpGraphics, *mut GpBrush) -> bool,
+    ) -> bool {
+        if !self.smooth {
+            return false;
+        }
+        unsafe {
+            let mut g = null_mut();
+            if GdipCreateFromHDC(self.dc, &mut g) != 0 {
+                return false;
+            }
+            let mut brush = null_mut();
+            let mut ok = false;
+            if GdipCreateSolidFill(0xff000000 | self.theme.color(color), &mut brush) == 0 {
+                GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+                ok = paint(g, brush.cast());
+                GdipDeleteBrush(brush.cast());
+            }
+            GdipDeleteGraphics(g);
+            ok
         }
     }
     pub fn fill(&self, r: Rect, color: u32) {
         self.round(r, 0, color)
     }
     pub fn round(&self, Rect(x, y, w, h): Rect, r: i32, color: u32) {
+        let Rect(x, y, w, h) = self.scale.rect(Rect(x, y, w, h));
+        let r = self.scale.px(r);
         if w <= 0 || h <= 0 {
             return;
         }
-        let y = y + self.dy;
         unsafe {
-            SetDCBrushColor(self.dc, rgb(self.tone(color)));
+            SetDCBrushColor(self.dc, rgb(self.theme.color(color)));
             if r == 0 {
                 FillRect(
                     self.dc,
@@ -187,16 +291,67 @@ impl<'a> Canvas<'a> {
                     },
                     GetStockObject(DC_BRUSH),
                 );
-            } else {
+            } else if !self.antialias(color, |g, b| {
+                let mut path = null_mut();
+                if GdipCreatePath(FillModeWinding, &mut path) != 0 {
+                    return false;
+                }
+                let d = (2 * r).min(w).min(h);
+                for (left, top, angle) in [
+                    (x, y, 180.),
+                    (x + w - d, y, 270.),
+                    (x + w - d, y + h - d, 0.),
+                    (x, y + h - d, 90.),
+                ] {
+                    GdipAddPathArcI(path, left, top, d, d, angle, 90.);
+                }
+                GdipClosePathFigure(path);
+                let ok = GdipFillPath(g, b, path) == 0;
+                GdipDeletePath(path);
+                ok
+            }) {
                 RoundRect(self.dc, x, y, x + w, y + h, r * 2, r * 2);
             }
         }
     }
     pub fn circle(&self, x: i32, y: i32, r: i32, color: u32) {
+        let (x, y, r) = (self.scale.px(x), self.scale.px(y), self.scale.px(r));
         unsafe {
-            SetDCBrushColor(self.dc, rgb(self.tone(color)));
-            let y = y + self.dy;
+            if self.antialias(color, |g, b| {
+                GdipFillEllipseI(g, b, x - r, y - r, 2 * r, 2 * r) == 0
+            }) {
+                return;
+            }
+            SetDCBrushColor(self.dc, rgb(self.theme.color(color)));
             Ellipse(self.dc, x - r, y - r, x + r, y + r);
+        }
+    }
+    pub fn transport_symbol(&self, x: i32, y: i32, playing: bool, color: u32) {
+        if playing {
+            for dx in [-5, 5] {
+                self.round(Rect(x + dx - 2, y - 8, 4, 16), 1, color);
+            }
+            return;
+        }
+        // Center the triangle's area on the button, accounting for its heavier left edge.
+        let points = [
+            Point { X: x - 5, Y: y - 9 },
+            Point { X: x + 10, Y: y },
+            Point { X: x - 5, Y: y + 9 },
+        ]
+        .map(|p| Point {
+            X: self.scale.px(p.X),
+            Y: self.scale.px(p.Y),
+        });
+        unsafe {
+            if !self.antialias(color, |g, b| {
+                GdipFillPolygonI(g, b, points.as_ptr(), 3, FillModeWinding) == 0
+            }) {
+                SetDCBrushColor(self.dc, rgb(self.theme.color(color)));
+                let vertices =
+                    points.map(|p| windows_sys::Win32::Foundation::POINT { x: p.X, y: p.Y });
+                Polygon(self.dc, vertices.as_ptr(), 3);
+            }
         }
     }
     fn label(
@@ -208,8 +363,9 @@ impl<'a> Canvas<'a> {
         color: u32,
         align: u32,
     ) {
+        let Rect(x, y, w, h) = self.scale.rect(Rect(x, y, w, h));
+        let size = self.scale.px(size);
         let value = wide(text);
-        let y = y + self.dy;
         let mut rect = RECT {
             left: x,
             top: y,
@@ -218,7 +374,7 @@ impl<'a> Canvas<'a> {
         };
         unsafe {
             SelectObject(self.dc, self.resources.font(size, weight));
-            SetTextColor(self.dc, rgb(self.tone(color)));
+            SetTextColor(self.dc, rgb(self.theme.color(color)));
             DrawTextW(
                 self.dc,
                 value.as_ptr(),
@@ -228,6 +384,16 @@ impl<'a> Canvas<'a> {
             );
         }
     }
+    pub fn text_width(&mut self, text: &str, size: i32, weight: i32) -> i32 {
+        let size = self.scale.px(size);
+        let value = wide(text);
+        let mut bounds = windows_sys::Win32::Foundation::SIZE::default();
+        unsafe {
+            SelectObject(self.dc, self.resources.font(size, weight));
+            GetTextExtentPoint32W(self.dc, value.as_ptr(), value.len() as i32 - 1, &mut bounds);
+        }
+        self.scale.logical(bounds.cx)
+    }
     pub fn text(&mut self, r: Rect, text: &str, size: i32, weight: i32, color: u32) {
         self.label(r, text, size, weight, color, DT_LEFT)
     }
@@ -235,65 +401,141 @@ impl<'a> Canvas<'a> {
         self.label(r, text, size, weight, color, DT_CENTER)
     }
     pub fn icon(&mut self, r: Rect, code: &str, size: i32, color: u32) {
+        if self.antialias(color, |g, brush| unsafe {
+            let r = self.scale.rect(r);
+            let size = self.scale.px(size);
+            let mut family = null_mut();
+            if GdipCreateFontFamilyFromName(
+                wide("Segoe MDL2 Assets").as_ptr(),
+                null_mut(),
+                &mut family,
+            ) != 0
+            {
+                return false;
+            }
+            let mut path = null_mut();
+            let mut ok = false;
+            if GdipCreatePath(FillModeWinding, &mut path) == 0 {
+                let mut bounds = RectF::default();
+                if GdipAddPathString(
+                    path,
+                    wide(code).as_ptr(),
+                    -1,
+                    family,
+                    0,
+                    size as f32,
+                    &RectF::default(),
+                    null_mut(),
+                ) == 0
+                    && GdipGetPathWorldBounds(path, &mut bounds, null_mut(), null_mut()) == 0
+                    && bounds.Width > 0.
+                {
+                    GdipTranslateWorldTransform(
+                        g,
+                        r.0 as f32 + (r.2 as f32 - bounds.Width) / 2. - bounds.X,
+                        r.1 as f32 + (r.3 as f32 - bounds.Height) / 2. - bounds.Y,
+                        MatrixOrderAppend,
+                    );
+                    ok = GdipFillPath(g, brush, path) == 0;
+                }
+                GdipDeletePath(path);
+            }
+            GdipDeleteFontFamily(family);
+            ok
+        }) {
+            return;
+        }
         self.center(r, code, size, 0, color)
     }
-    pub fn logo(&self, x: i32, y: i32) {
-        for (i, h) in [12, 23, 32, 18, 10].into_iter().enumerate() {
-            self.round(Rect(x + i as i32 * 6, y - h / 2, 4, h), 2, GREEN);
+    pub fn logo(&mut self, x: i32, y: i32, size: i32) {
+        let (x, y, size) = (self.scale.px(x), self.scale.px(y), self.scale.px(size));
+        unsafe {
+            let icon = *self.resources.icons.entry(size).or_insert_with(|| {
+                LoadImageW(
+                    GetModuleHandleW(std::ptr::null()),
+                    101usize as *const u16,
+                    IMAGE_ICON,
+                    size,
+                    size,
+                    0,
+                )
+            });
+            if !icon.is_null() {
+                DrawIconEx(self.dc, x, y, icon, size, size, 0, null_mut(), DI_NORMAL);
+            }
         }
     }
-    pub fn sleeve(&mut self, x: i32, y: i32, s: i32, data: Option<&Arc<[u8]>>) {
-        // Cover art cannot be blended, so it only appears once mostly opaque.
-        if let Some(bytes) = data.filter(|_| self.fade > 0.6) {
-            if self
-                .resources
-                .image
-                .as_ref()
-                .is_none_or(|i| !Arc::ptr_eq(&i.data, bytes))
-            {
-                self.resources.image = Image::new(bytes.clone());
-            }
-            if let Some(img) = &self.resources.image {
+    pub fn artwork(&mut self, x: i32, y: i32, s: i32, data: Option<&Arc<[u8]>>) -> bool {
+        self.draw_image(x, y, s, data, false)
+    }
+    pub fn avatar(&mut self, x: i32, y: i32, s: i32, data: Option<&Arc<[u8]>>) -> bool {
+        self.draw_image(x, y, s, data, true)
+    }
+    fn draw_image(
+        &mut self,
+        x: i32,
+        y: i32,
+        s: i32,
+        data: Option<&Arc<[u8]>>,
+        circle: bool,
+    ) -> bool {
+        let (x, y, s) = (self.scale.px(x), self.scale.px(y), self.scale.px(s));
+        if let Some(bytes) = data {
+            let images = &mut self.resources.images;
+            let index = images
+                .iter()
+                .position(|i| Arc::ptr_eq(&i.data, bytes))
+                .unwrap_or_else(|| {
+                    let index = images.len();
+                    images.extend(Image::new(bytes.clone()));
+                    index
+                });
+            if let Some(img) = images.get(index) {
                 unsafe {
                     let mut g = null_mut();
                     if GdipCreateFromHDC(self.dc, &mut g) == 0 {
                         GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
-                        let ok = GdipDrawImageRectI(g, img.image, x, y + self.dy, s, s) == 0;
+                        let ok = if circle {
+                            let mut texture = null_mut();
+                            let (mut w, mut h) = (0, 0);
+                            GdipGetImageWidth(img.image, &mut w);
+                            GdipGetImageHeight(img.image, &mut h);
+                            let side = w.min(h);
+                            if side > 0
+                                && GdipCreateTexture(img.image, WrapModeClamp, &mut texture) == 0
+                            {
+                                let scale = s as f32 / side as f32;
+                                GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+                                GdipScaleTextureTransform(texture, scale, scale, MatrixOrderAppend);
+                                GdipTranslateTextureTransform(
+                                    texture,
+                                    x as f32 - (w - side) as f32 * scale / 2.,
+                                    y as f32 - (h - side) as f32 * scale / 2.,
+                                    MatrixOrderAppend,
+                                );
+                                let drawn = GdipFillEllipseI(g, texture.cast(), x, y, s, s) == 0;
+                                GdipDeleteBrush(texture.cast());
+                                drawn
+                            } else {
+                                false
+                            }
+                        } else {
+                            GdipDrawImageRectI(g, img.image, x, y, s, s) == 0
+                        };
                         GdipDeleteGraphics(g);
                         if ok {
-                            return;
+                            return true;
                         }
                     }
                 }
             }
         }
-        // Original, procedural sleeve for the disconnected state.
-        self.fill(Rect(x, y, s, s), 0xbdf570);
-        self.circle(x + s * 64 / 100, y + s * 36 / 100, s * 24 / 100, 0xeeffc3);
-        for i in 0..s {
-            let t = i as f64 / s as f64;
-            for (k, color) in [0x7cb46b, 0x497969, 0x28484c, 0x182939]
-                .into_iter()
-                .enumerate()
-            {
-                let f = k as f64;
-                let v = 0.47
-                    + f * 0.12
-                    + 0.13 * (t * 5.0 + f * 1.4).sin()
-                    + 0.04 * (t * 12.0 + f).cos();
-                let height = ((1.0 - v) * s as f64) as i32;
-                self.fill(Rect(x + i, y + s - height, 1, height), color)
-            }
+        false
+    }
+    pub fn sleeve(&mut self, x: i32, y: i32, s: i32, data: Option<&Arc<[u8]>>) {
+        if self.artwork(x, y, s, data) {
+            return;
         }
-        if s > 100 {
-            self.text(
-                Rect(x + 13, y + 9, s - 22, 22),
-                "S P O T I R U S T",
-                11,
-                800,
-                0x19302b,
-            );
-            self.logo(x + 14, y + s - 23)
-        }
+        self.logo(x, y, s);
     }
 }

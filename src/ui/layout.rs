@@ -1,21 +1,40 @@
 use super::*;
-const SIDE: i32 = 204;
-const X: i32 = 236;
-fn clock(ms: u32) -> String {
+mod discover;
+use crate::theme::{ON_ACCENT, ON_TEXT};
+pub(super) const SIDE: i32 = 264;
+pub(super) const X: i32 = SIDE + 24;
+pub(super) fn clock(ms: u32) -> String {
     format!("{}:{:02}", ms / 60_000, ms / 1000 % 60)
 }
+pub(super) fn search_rect(w: i32, view: &View) -> Rect {
+    let left = X + if matches!(view, View::Playlist(_) | View::Artist(_) | View::Album(_)) {
+        50
+    } else {
+        0
+    };
+    let right = w - if *view == View::Lists { 358 } else { 176 };
+    let width = (right - left).min(460);
+    Rect(((w - width) / 2).clamp(left, right - width), 22, width, 44)
+}
 fn go_search() -> Action {
-    Action::Go(View::Search(String::new()))
+    Action::Go(View::Search(String::new(), Kind::All))
 }
 fn open_spotify() -> Action {
     Action::Open("spotify:".into())
 }
 impl App {
-    fn target(&mut self, r: Rect, action: Action) -> bool {
+    pub(super) fn target(&mut self, r: Rect, action: Action) -> bool {
         self.targets.push((r, action));
         r.contains(self.mouse)
     }
-    fn button(&mut self, c: &mut Canvas, r: Rect, label: &str, primary: bool, action: Action) {
+    pub(super) fn button(
+        &mut self,
+        c: &mut Canvas,
+        r: Rect,
+        label: &str,
+        primary: bool,
+        action: Action,
+    ) {
         let hot = self.target(r, action);
         c.round(
             r,
@@ -27,25 +46,75 @@ impl App {
                 _ => HOVER,
             },
         );
-        c.center(r, label, 14, 600, if primary { NAV } else { INK });
+        c.center(r, label, 14, 600, if primary { ON_ACCENT } else { INK });
     }
     pub(super) fn layout(&mut self, c: &mut Canvas, w: i32, h: i32) {
         self.targets.clear();
-        self.anim.live = false;
+        c.theme = if self.mini {
+            let mut mini = self.theme;
+            mini.0[..3].copy_from_slice(&Theme::default().0[..3]);
+            mini
+        } else {
+            self.theme.main()
+        };
+        c.smooth = !self.mini;
+        c.fill(Rect(0, 0, w, h), BG);
         if self.mini {
-            self.controls(c, w, h, true);
+            self.radio(c, w, h);
         } else {
             self.sidebar(c, h);
-            let title = match &self.view {
-                View::Home => "Şimdi çalıyor",
-                View::Liked => "Beğenilen şarkılar",
-                View::Lists => "Çalma listeleri",
-                View::Soloist => "Soloist",
-                View::Account => "Spotify bağlantısı",
-                View::Search(_) => "Ara",
-                View::Playlist(_, name) => name,
-            };
-            c.text(Rect(X, 22, w - X - 218, 44), title, 30, 700, INK);
+            radio::header(c, self.theme.2, w);
+            let lists = self.connected && self.view == View::Lists;
+            if matches!(
+                self.view,
+                View::Playlist(_) | View::Artist(_) | View::Album(_)
+            ) {
+                self.button(
+                    c,
+                    Rect(X, 24, 40, 40),
+                    "‹",
+                    false,
+                    if self.back.is_empty() {
+                        Action::Go(View::Lists)
+                    } else {
+                        Action::Back
+                    },
+                );
+            }
+            let r = search_rect(w, &self.view);
+            let active = matches!(self.view, View::Search(..));
+            let hot = !active && self.target(r, go_search());
+            c.round(r, 22, if hot { HOVER } else { INPUT });
+            c.icon(Rect(r.0 + 3, 22, 40, 44), "\u{e721}", 19, INK);
+            if active {
+                let submit = Rect(r.0 + r.2 - 41, 24, 40, 40);
+                self.target(submit, Action::Submit);
+                c.icon(submit, "\u{e72a}", 18, GREEN);
+            } else {
+                c.text(
+                    Rect(r.0 + 44, 22, r.2 - 56, 44),
+                    "Ne dinlemek istiyorsun?",
+                    16,
+                    500,
+                    DIM,
+                );
+            }
+            if lists {
+                self.button(
+                    c,
+                    Rect(w - 348, 27, 78, 35),
+                    "Liste",
+                    !self.grid,
+                    Action::Grid(false),
+                );
+                self.button(
+                    c,
+                    Rect(w - 264, 27, 84, 35),
+                    "Izgara",
+                    self.grid,
+                    Action::Grid(true),
+                );
+            }
             self.button(
                 c,
                 Rect(w - 164, 27, 132, 35),
@@ -54,12 +123,46 @@ impl App {
                 Action::Mini,
             );
             match self.view {
+                View::Editor(_) => self.edit_page(c, w),
+                View::Downloads => self.download_page(c, w, h),
+                View::Discover => self.discover(c, w, h),
                 View::Home => self.home(c, w, h),
                 View::Soloist => self.soloist(c, w),
                 View::Account => self.account(c, w),
+                View::Settings => self.settings(c, w),
                 _ => self.library(c, w, h),
             }
-            self.controls(c, w, h, false);
+            self.controls(c, w, h);
+            if self.queue.open {
+                self.queue_panel(c, w, h);
+            }
+            if let Some((r, Action::Edit(None) | Action::Go(View::Downloads))) =
+                self.hit(self.mouse)
+            {
+                let tip = Rect(r.0 - 20, 142, 154, 30);
+                c.round(tip, 8, HOVER);
+                c.center(
+                    tip,
+                    if r.0 == 52 {
+                        "Yeni çalma listesi"
+                    } else {
+                        "İndirilenler"
+                    },
+                    14,
+                    600,
+                    INK,
+                );
+            } else if let Some((r, Action::Send(Command::Enqueue(_)))) = self.hit(self.mouse) {
+                let tip = Rect(r.0 - 78, r.1 - 32, 116, 30);
+                c.round(tip, 8, HOVER);
+                c.center(tip, "Sıraya ekle", 14, 600, INK);
+            } else if let Some((r, Action::Send(Command::RemoveTrack { .. }))) =
+                self.hit(self.mouse)
+            {
+                let tip = Rect(r.0 - 143, r.1 - 32, 181, 30);
+                c.round(tip, 8, HOVER);
+                c.center(tip, "Çalma listesinden kaldır", 14, 600, INK);
+            }
         }
         if let Some((text, _)) = &self.notice {
             let r = if self.mini {
@@ -73,107 +176,395 @@ impl App {
     }
 
     fn sidebar(&mut self, c: &mut Canvas, h: i32) {
-        c.fill(Rect(0, 0, SIDE, h - 98), NAV);
-        c.logo(24, 44);
-        c.text(Rect(62, 21, 137, 44), "Spotirust", 25, 700, INK);
-        c.text(Rect(24, 93, 156, 20), "M Ü Z İ K", 11, 700, DIM);
-        for (i, (glyph, label, view)) in [
-            ("\u{e768}", "Şimdi çalıyor", View::Home),
-            ("\u{e721}", "Ara", View::Search(String::new())),
-            ("\u{eb51}", "Beğenilenler", View::Liked),
-            ("\u{e8fd}", "Çalma listeleri", View::Lists),
-            ("\u{e77b}", "Hesap", View::Account),
-            ("\u{e7f6}", "Soloist", View::Soloist),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let y = 124 + i as i32 * 48;
-            let r = Rect(12, y, SIDE - 24, 43);
-            let selected = self.view == view
-                || matches!(
-                    (&self.view, &view),
-                    (View::Search(_), View::Search(_)) | (View::Playlist(..), View::Lists)
-                );
-            let hot = self.target(r, Action::Go(view));
-            if selected || hot {
-                c.round(r, 10, if selected { ACTIVE } else { PANEL });
-            }
-            let color = if selected {
+        let bottom = h - 106;
+        c.round(Rect(8, 8, SIDE - 8, bottom - 8), 10, 0x101112);
+        let home = Rect(18, 18, 150, 38);
+        let hot = self.target(home, Action::Go(View::Discover));
+        c.logo(18, 21, 32);
+        c.text(
+            Rect(57, 18, 110, 38),
+            "Ana sayfa",
+            19,
+            750,
+            if hot || self.view == View::Discover {
                 GREEN
-            } else if hot {
-                INK
             } else {
-                DIM
-            };
-            c.icon(Rect(20, y, 32, 43), glyph, 18, color);
-            c.text(Rect(60, y, 126, 43), label, 15, 600, color);
+                INK
+            },
+        );
+        for (x, icon, view) in [
+            (174, "\u{e77b}", View::Account),
+            (216, "\u{e713}", View::Settings),
+        ] {
+            let r = Rect(x, 20, 34, 34);
+            let selected = self.view == view;
+            let account = view == View::Account;
+            let hot = self.target(r, Action::Go(view));
+            if account && self.connected && self.covers.profile().is_some() {
+                c.circle(x + 17, 37, 18, if selected || hot { GREEN } else { PANEL });
+                if c.avatar(x + 1, 21, 32, self.covers.profile()) {
+                    continue;
+                }
+            }
+            if hot || selected || x == 174 {
+                c.circle(x + 17, 37, 17, if hot { HOVER } else { PANEL });
+            }
+            c.icon(r, icon, 16, if selected { GREEN } else { INK });
         }
-        if h > 672 {
-            c.text(Rect(24, h - 238, 160, 25), "Ctrl + K     Ara", 13, 400, DIM);
+        let liked = self.view == View::Liked;
+        for (r, name, selected, view) in [
+            (
+                Rect(20, 66, 114, 32),
+                "Çalma listeleri",
+                matches!(self.view, View::Lists | View::Playlist(_)),
+                View::Lists,
+            ),
+            (Rect(141, 66, 110, 32), "Beğenilenler", liked, View::Liked),
+        ] {
+            let hot = self.target(r, Action::Go(view));
+            c.round(
+                r,
+                16,
+                if selected {
+                    INK
+                } else if hot {
+                    HOVER
+                } else {
+                    PANEL
+                },
+            );
+            c.center(r, name, 14, 600, if selected { ON_TEXT } else { INK });
+        }
+        let search = Rect(16, 104, 38, 36);
+        let hot = self.target(search, go_search());
+        if hot {
+            c.circle(35, 122, 17, HOVER);
+        }
+        c.icon(
+            search,
+            "\u{e721}",
+            17,
+            if matches!(self.view, View::Search(..)) {
+                GREEN
+            } else {
+                INK
+            },
+        );
+        for (x, icon, action) in [
+            (52, "\u{e710}", Action::Edit(None)),
+            (84, "\u{e896}", Action::Go(View::Downloads)),
+        ] {
+            let r = Rect(x, 104, 32, 36);
+            if self.target(r, action) {
+                c.circle(x + 16, 122, 16, HOVER);
+            }
+            c.icon(
+                r,
+                icon,
+                17,
+                if x == 84 && self.view == View::Downloads {
+                    GREEN
+                } else {
+                    INK
+                },
+            );
+        }
+        let compact = self.shelf.compact;
+        let hot = self.target(Rect(116, 104, 134, 36), Action::Compact);
+        let color = if hot { INK } else { DIM };
+        c.center(
+            Rect(124, 104, 96, 36),
+            if compact { "Kompakt" } else { "Varsayılan" },
+            14,
+            600,
+            color,
+        );
+        c.icon(Rect(218, 104, 32, 36), "\u{e8fd}", 16, color);
+
+        if !self.connected && self.shelf.lists.is_empty() {
             c.text(
-                Rect(24, h - 214, 160, 25),
-                "Ctrl + M    Mini oynatıcı",
+                Rect(24, 154, SIDE - 48, 24),
+                if self.access_denied.is_some() {
+                    "Kitaplığa erişim yok"
+                } else {
+                    "Listelerini görmek için"
+                },
+                15,
+                600,
+                INK,
+            );
+            c.text(
+                Rect(24, 178, SIDE - 48, 22),
+                if self.access_denied.is_some() {
+                    "Spotify isteği reddetti (403)."
+                } else {
+                    "Spotify hesabını bağla."
+                },
+                14,
+                400,
+                DIM,
+            );
+            self.button(
+                c,
+                Rect(24, 215, 136, 36),
+                if self.access_denied.is_some() {
+                    "Ayrıntılar"
+                } else {
+                    "Hesabı bağla"
+                },
+                true,
+                Action::Go(View::Account),
+            );
+            return;
+        }
+        let folded = self.shelf.folded;
+        let hot = self.target(Rect(15, 144, SIDE - 22, 56), Action::Fold);
+        if hot {
+            c.round(Rect(15, 144, SIDE - 22, 56), 7, PANEL);
+        }
+        c.round(Rect(22, 149, 46, 46), 5, 0x292a2b);
+        c.round(Rect(33, 162, 12, 8), 2, DIM);
+        c.round(Rect(33, 165, 24, 17), 2, DIM);
+        c.fill(Rect(35, 164, 8, 5), 0x292a2b);
+        c.fill(Rect(35, 167, 20, 13), 0x292a2b);
+        c.text(Rect(79, 150, 138, 23), "Tüm listeler", 16, 650, INK);
+        let count = self.shelf.lists.len();
+        let subtitle = if self.shelf.loading {
+            "Yükleniyor…".to_owned()
+        } else {
+            format!(
+                "{count}{} çalma listesi",
+                if self.shelf.more { "+" } else { "" }
+            )
+        };
+        c.text(Rect(79, 173, 145, 21), &subtitle, 14, 400, DIM);
+        c.icon(
+            Rect(221, 152, 28, 40),
+            if folded { "\u{e70d}" } else { "\u{e70e}" },
+            13,
+            DIM,
+        );
+        if folded {
+            return;
+        }
+        let pitch = if compact { 44 } else { 62 };
+        let size = pitch - 14;
+        let top = 204;
+        let available = bottom - top - if self.shelf.failed { 42 } else { 4 };
+        let capacity = (available / pitch).max(1) as usize;
+        self.shelf.capacity = capacity;
+        let end = count.saturating_sub(capacity);
+        self.shelf.scroll = self.shelf.scroll.min(end);
+        for i in 0..capacity.min(count - self.shelf.scroll) {
+            let list = self.shelf.lists[self.shelf.scroll + i].clone();
+            let y = top + i as i32 * pitch;
+            let row = Rect(16, y, SIDE - 24, pitch - 2);
+            let selected = matches!(&self.view,View::Playlist(v) if v.uri==list.uri);
+            let playing = self.player.as_ref().is_some_and(|p| {
+                p.playing && p.context.strip_prefix("spotify:playlist:") == Some(&list.uri)
+            });
+            let hot = self.target(
+                row,
+                if self.connected {
+                    Action::Go(View::Playlist(list.clone()))
+                } else {
+                    Action::Send(Command::Play(format!("spotify:playlist:{}", list.uri)))
+                },
+            );
+            if selected || hot {
+                c.round(row, 7, if hot { HOVER } else { PANEL });
+            }
+            self.playlist_cover(c, &list, 30, y + 6, size);
+            if hot {
+                self.playlist_play(
+                    c,
+                    &list,
+                    30 + size / 2,
+                    y + 6 + size / 2,
+                    if compact { 12 } else { 16 },
+                );
+            }
+            let x = 42 + size;
+            let width = SIDE - x - if playing { 40 } else { 18 };
+            c.text(
+                Rect(x, y + if compact { 2 } else { 8 }, width, 22),
+                &list.title,
+                16,
+                600,
+                if playing { GREEN } else { INK },
+            );
+            c.text(
+                Rect(x, y + if compact { 22 } else { 31 }, width, 19),
+                &list.artist,
                 13,
                 400,
                 DIM,
             );
+            if playing {
+                c.icon(Rect(SIDE - 38, y, 28, pitch), "\u{e995}", 15, GREEN);
+            }
         }
-        c.fill(Rect(20, h - 183, SIDE - 40, 1), LINE);
-        let active = self.solo.mode.paired() || self.connected || self.player.is_some();
-        c.circle(29, h - 155, 4, if active { GREEN } else { DIM });
-        c.text(
-            Rect(44, h - 168, 145, 24),
-            if self.solo.enabled() {
-                "Soloist"
-            } else if self.connected {
-                "Spotify Connect"
-            } else {
-                "Yerel mod"
-            },
-            14,
-            600,
-            INK,
-        );
-        let r = Rect(24, h - 143, 164, 26);
-        let hot = self.target(
-            r,
-            Action::Go(if self.solo.enabled() {
-                View::Soloist
-            } else {
-                View::Account
-            }),
-        );
-        c.text(
-            r,
-            if self.solo.enabled() {
-                self.solo.mode.label()
-            } else if self.connected {
-                "Bağlantıyı yönet"
-            } else {
-                "Spotify hesabını bağla"
-            },
-            13,
-            400,
-            if hot { INK } else { GREEN },
-        );
+        if end > 0 {
+            let handle = (available * capacity as i32 / count as i32).max(16);
+            let pos = (available - handle) * self.shelf.scroll as i32 / end as i32;
+            c.round(Rect(SIDE - 5, top + pos, 3, handle), 1, 0x54565a);
+        }
+        if self.shelf.failed {
+            self.button(
+                c,
+                Rect(24, bottom - 40, 138, 32),
+                "Tekrar dene",
+                false,
+                Action::RefreshShelf,
+            );
+        }
     }
 
+    fn recent_cards(&mut self, c: &mut Canvas, width: i32, h: i32, lists: &[Item]) {
+        let rows = lists.len().div_ceil(2) as i32;
+        let hero = (h - 254 - rows * 56).clamp(96, 218);
+        c.round(Rect(X, 87, width, hero), 14, PANEL);
+        let side = hero - 28;
+        c.sleeve(
+            X + 14,
+            101,
+            side,
+            self.player.as_ref().and_then(|p| p.cover.as_ref()),
+        );
+        let tx = X + side + 32;
+        let tw = width - side - 48;
+        let cy = 87 + hero / 2;
+        let player = self.player.clone();
+        let p = player.as_ref();
+        c.text(
+            Rect(tx, cy - 43, tw, 20),
+            match p {
+                Some(v) if v.playing => "Ç A L I Y O R",
+                Some(_) => "D U R A K L A T I L D I",
+                None => "S P O T I R U S T",
+            },
+            12,
+            700,
+            GREEN,
+        );
+        c.text(
+            Rect(tx, cy - 21, tw, 38),
+            p.map_or("Müziğini başlat", |v| &v.item.title),
+            27,
+            700,
+            INK,
+        );
+        c.text(
+            Rect(tx, cy + 18, tw, 25),
+            p.map_or("Aşağıdan bir liste seç.", |v| &v.item.artist),
+            16,
+            500,
+            DIM,
+        );
+        let top = 87 + hero + 12;
+        c.text(
+            Rect(X, top, width - 135, 32),
+            "Son dinlediğin listeler",
+            20,
+            700,
+            INK,
+        );
+        if self.history.len() > 1 {
+            self.button(
+                c,
+                Rect(X + width - 116, top, 116, 32),
+                "Son şarkılar",
+                false,
+                Action::ToggleHistory,
+            );
+        }
+        let y = top + 42;
+        let stride = ((h - 104 - y) / rows).clamp(40, 72);
+        let slot = (width - 12) / 2;
+        for (i, list) in lists.iter().enumerate() {
+            let left = X + (i as i32 % 2) * (slot + 12);
+            let top = y + (i as i32 / 2) * stride;
+            let card = Rect(left, top, slot, stride - 7);
+            let play = Action::Send(Command::Play(format!("spotify:playlist:{}", list.uri)));
+            let hot = self.target(
+                card,
+                if self.connected {
+                    Action::Go(View::Playlist(list.clone()))
+                } else {
+                    play
+                },
+            );
+            let active = p.is_some_and(|v| {
+                v.playing && v.context.strip_prefix("spotify:playlist:") == Some(&list.uri)
+            });
+            c.round(
+                card,
+                8,
+                if hot {
+                    HOVER
+                } else if active {
+                    ACTIVE
+                } else {
+                    PANEL
+                },
+            );
+            let size = card.3 - 8;
+            self.playlist_cover(c, list, left + 4, top + 4, size);
+            let detail = !list.artist.is_empty() && card.3 >= 46;
+            let mid = top + card.3 / 2;
+            c.text(
+                Rect(
+                    left + size + 15,
+                    mid - if detail { 21 } else { 12 },
+                    slot - size - 66,
+                    23,
+                ),
+                &list.title,
+                15,
+                650,
+                if active { GREEN } else { INK },
+            );
+            if detail {
+                c.text(
+                    Rect(left + size + 15, mid + 1, slot - size - 66, 19),
+                    &list.artist,
+                    13,
+                    400,
+                    DIM,
+                );
+            }
+            self.playlist_play(c, list, left + slot - 25, mid, 15);
+        }
+    }
     fn home(&mut self, c: &mut Canvas, w: i32, h: i32) {
         let width = w - X - 32;
+        let lists: Vec<_> = self
+            .shelf
+            .recent
+            .iter()
+            .filter_map(|id| self.shelf.lists.iter().find(|v| v.uri == *id).cloned())
+            .collect();
+        if !lists.is_empty() && (!self.show_tracks || self.history.len() < 2) {
+            self.recent_cards(c, width, h, &lists);
+            return;
+        }
         let y = 87;
         let hero = if h < 650 { 224 } else { 266 };
         c.round(Rect(X, y, width, hero), 18, PANEL);
-        let side = hero - 52;
+        let side = (hero - 52).min((width - 254) * 2 / 3);
         let bx = X + 26;
         let cy = y + hero / 2;
         let disc_x = bx + side - 42;
-        for i in (1..=side / 2 - 5).rev() {
-            c.circle(disc_x, cy, i, if i % 6 == 0 { 0x33373b } else { 0x111315 });
-        }
-        c.circle(disc_x, cy, side / 5, 0x718350);
         let p = self.player.clone();
-        c.sleeve(bx, y + 26, side, p.as_ref().and_then(|v| v.cover.as_ref()));
+        if let Some(cover) = p.as_ref().and_then(|v| v.cover.as_ref()) {
+            for i in (1..=side / 2 - 5).rev() {
+                c.circle(disc_x, cy, i, if i % 6 == 0 { 0x33373b } else { 0x111315 });
+            }
+            c.circle(disc_x, cy, side / 5, 0x718350);
+            c.sleeve(bx, y + 26, side, Some(cover));
+        } else {
+            c.logo(bx + (disc_x - side / 2 - bx) / 2, cy - side / 2, side);
+        }
         let tx = disc_x + side / 2 + 26;
         let tw = w - 56 - tx;
         let status = match &p {
@@ -256,9 +647,18 @@ impl App {
 
         let top = y + hero + 23;
         if self.history.len() > 1 {
+            if !lists.is_empty() {
+                self.button(
+                    c,
+                    Rect(X + width - 116, top, 116, 32),
+                    "Son listeler",
+                    false,
+                    Action::ToggleHistory,
+                );
+            }
             c.text(
                 Rect(X, top, width, 30),
-                "Bu oturumda dinlediklerin",
+                "Son dinlediğin şarkılar",
                 20,
                 650,
                 INK,
@@ -435,7 +835,7 @@ impl App {
             }
         } else {
             let paired = mode.paired();
-            c.logo(tx, 132);
+            c.logo(tx, 116, 32);
             c.text(
                 Rect(tx + 44, 108, tw - 48, 45),
                 mode.label(),
@@ -515,21 +915,132 @@ impl App {
             );
         }
     }
+    fn settings(&mut self, c: &mut Canvas, w: i32) {
+        let width = w - X - 32;
+        for (offset, size, label, tab) in [
+            (0, 194, "Ana oynatıcı teması", SettingsTab::MainThemes),
+            (201, 194, "Mini oynatıcı teması", SettingsTab::MiniThemes),
+            (402, 110, "Sistem", SettingsTab::System),
+        ] {
+            self.button(
+                c,
+                Rect(X + offset, 78, size, 36),
+                label,
+                self.settings_tab == tab,
+                Action::SettingsTab(tab),
+            );
+        }
+        match self.settings_tab {
+            SettingsTab::System => self.system_page(c, width),
+            tab => {
+                let main = tab == SettingsTab::MainThemes;
+                for (i, (mode, name)) in [
+                    (MiniTheme::Classic, "Klasik"),
+                    (MiniTheme::Dolphins, "Yunuslar"),
+                    (MiniTheme::Spider, "Örümcek"),
+                    (MiniTheme::Winamp, "Winamp"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let span = (width - 10) / 2;
+                    let x = X + i as i32 % 2 * (span + 10);
+                    let y = 130 + i as i32 / 2 * 84;
+                    let r = Rect(x, y, span, 76);
+                    let hot = self.target(
+                        r,
+                        if main {
+                            Action::MainTheme(mode)
+                        } else {
+                            Action::MiniTheme(mode)
+                        },
+                    );
+                    let selected = mode == if main { self.theme.2 } else { self.theme.1 };
+                    c.round(r, 12, if selected { GREEN } else { LINE });
+                    c.round(
+                        Rect(x + 2, y + 2, span - 4, 72),
+                        10,
+                        if hot { HOVER } else { PANEL },
+                    );
+                    radio::theme_preview(c, x + 10, y + 10, mode, main);
+                    c.text(
+                        Rect(x + 148, y, span - 152, 76),
+                        name,
+                        16,
+                        700,
+                        if selected { GREEN } else { INK },
+                    );
+                }
+                c.text(Rect(X, 304, 200, 34), "Renkler", 19, 700, INK);
+                self.button(
+                    c,
+                    Rect(w - 188, 304, 156, 34),
+                    "Renkleri sıfırla",
+                    false,
+                    Action::ResetColors,
+                );
+                let span = if main { (width - 16) / 3 } else { width };
+                for (i, label) in ["Arka plan", "Vurgu", "Yazı", "Ekran ve ışıklar"]
+                    .iter()
+                    .enumerate()
+                {
+                    if main == (i == 3) {
+                        continue;
+                    }
+                    let x = X + (i % 3) as i32 * (span + 8);
+                    let r = Rect(x, 352, span, 70);
+                    let hot = self.target(r, Action::PickColor(i));
+                    c.round(r, 11, if hot { HOVER } else { PANEL });
+                    c.circle(x + 29, 387, 18, DIM);
+                    let color = if main {
+                        self.theme.main().0[i]
+                    } else {
+                        self.theme.0[i]
+                    };
+                    c.circle(x + 29, 387, 16, color);
+                    c.text(Rect(x + 60, 360, span - 65, 26), label, 16, 600, INK);
+                    c.text(
+                        Rect(x + 60, 387, span - 65, 22),
+                        &format!("#{color:06X}"),
+                        14,
+                        500,
+                        DIM,
+                    )
+                }
+            }
+        }
+    }
     fn account(&mut self, c: &mut Canvas, w: i32) {
+        self.button(
+            c,
+            Rect(w - 284, 27, 108, 35),
+            "Soloist",
+            false,
+            Action::Go(View::Soloist),
+        );
         let inner = w - X - 32;
         c.round(Rect(X, 87, inner, 346), 17, PANEL);
         let tx = X + 25;
         let tw = inner - 50;
         if self.connected {
+            let inset = if c.avatar(tx, 106, 78, self.covers.profile()) {
+                96
+            } else {
+                0
+            };
             c.text(
-                Rect(tx, 112, tw, 36),
-                "Spotify Connect etkin",
+                Rect(tx + inset, 112, tw - inset, 36),
+                if self.profile.is_empty() {
+                    "Spotify Connect etkin"
+                } else {
+                    &self.profile
+                },
                 23,
                 700,
                 GREEN,
             );
             c.text(
-                Rect(tx, 163, tw, 28),
+                Rect(tx + inset, 154, tw - inset, 28),
                 if self.solo.enabled() {
                     "Kitaplık bağlı. Oynatmayı Soloist yönetiyor."
                 } else {
@@ -541,18 +1052,150 @@ impl App {
             );
             c.text(
                 Rect(tx, 197, tw, 28),
-                "Çıkış yaptığında Web API oturumu bellekten silinir.",
+                if self.saved {
+                    "Hesabın bu bilgisayarda kayıtlı. Bağlantıyı kesersen kayıt silinir."
+                } else {
+                    "Oturum kaydedilemedi. Sonraki açılışta tekrar giriş yapman gerekebilir."
+                },
                 15,
                 400,
                 DIM,
             );
-            self.button(
-                c,
-                Rect(tx, 270, 177, 40),
-                "Bağlantıyı kes",
-                false,
-                Action::Send(Command::Logout),
+            if self.login {
+                c.text(
+                    Rect(tx, 238, tw, 26),
+                    "Tarayıcıda bu hesapla Spotify izinlerini onayla.",
+                    15,
+                    500,
+                    INK,
+                );
+                self.button(c, Rect(tx, 278, 145, 40), "İptal et", false, Action::Cancel);
+            } else {
+                self.button(
+                    c,
+                    Rect(tx, 270, 177, 40),
+                    "İzinleri yenile",
+                    true,
+                    Action::Send(Command::Renew(None)),
+                );
+                self.button(
+                    c,
+                    Rect(tx + 190, 270, 177, 40),
+                    "Bağlantıyı kes",
+                    false,
+                    Action::Send(Command::Logout),
+                );
+            }
+        } else if let Some(registration) = self.access_denied {
+            c.text(
+                Rect(tx, 110, tw, 38),
+                "Kitaplığa erişim reddedildi (403)",
+                22,
+                700,
+                INK,
             );
+            c.text(
+                Rect(tx, 156, tw, 27),
+                if registration {
+                    "Spotify bu hesabı uygulama için kayıtlı bulamadı."
+                } else {
+                    "Spotify bu hesap için erişime izin vermedi."
+                },
+                15,
+                500,
+                INK,
+            );
+            c.text(
+                Rect(tx, 192, tw, 25),
+                "Uygulama sahibi Spotify Dashboard → User Management",
+                15,
+                400,
+                DIM,
+            );
+            c.text(
+                Rect(tx, 217, tw, 25),
+                "bölümünde Spotify hesabının e-posta adresini kontrol etmeli.",
+                15,
+                400,
+                DIM,
+            );
+            c.text(
+                Rect(tx, 254, tw, 25),
+                "Erişim verildikten sonra oturumu kapatmadan tekrar dene.",
+                15,
+                400,
+                INK,
+            );
+            if self.restoring {
+                c.text(
+                    Rect(tx, 301, tw, 37),
+                    "Erişim kontrol ediliyor…",
+                    15,
+                    600,
+                    GREEN,
+                );
+            } else {
+                self.button(
+                    c,
+                    Rect(tx, 301, 143, 37),
+                    "Tekrar dene",
+                    true,
+                    Action::Send(Command::Restore),
+                );
+                self.button(
+                    c,
+                    Rect(tx + 154, 301, 164, 37),
+                    "Dashboard’u aç",
+                    false,
+                    Action::Open("https://developer.spotify.com/dashboard".into()),
+                );
+                self.button(
+                    c,
+                    Rect(tx, 354, 166, 37),
+                    "Bağlantıyı kes",
+                    false,
+                    Action::Send(Command::Logout),
+                );
+            }
+        } else if self.restoring || self.retry_at.is_some() {
+            c.text(
+                Rect(tx, 112, tw, 36),
+                if self.profile.is_empty() {
+                    "Kayıtlı Spotify hesabı"
+                } else {
+                    &self.profile
+                },
+                23,
+                700,
+                INK,
+            );
+            c.text(
+                Rect(tx, 163, tw, 28),
+                if self.restoring {
+                    "Oturum açılıyor…"
+                } else {
+                    "Spotify’a ulaşılamadı. 30 saniye içinde yeniden denenecek."
+                },
+                15,
+                400,
+                DIM,
+            );
+            if !self.restoring {
+                self.button(
+                    c,
+                    Rect(tx, 239, 165, 40),
+                    "Yeniden dene",
+                    true,
+                    Action::Send(Command::Restore),
+                );
+                self.button(
+                    c,
+                    Rect(tx + 180, 239, 180, 40),
+                    "Bağlantıyı kes",
+                    false,
+                    Action::Send(Command::Logout),
+                );
+            }
         } else if self.login {
             c.text(Rect(tx, 114, tw, 39), "Tarayıcıda giriş yap", 24, 700, INK);
             c.text(
@@ -563,11 +1206,53 @@ impl App {
                 DIM,
             );
             self.button(c, Rect(tx, 239, 110, 40), "İptal et", false, Action::Cancel);
+        } else if !self.client_setup {
+            c.text(
+                Rect(tx, 118, tw, 40),
+                "Spotify hesabınla giriş yap",
+                25,
+                700,
+                INK,
+            );
+            c.text(
+                Rect(tx, 173, tw, 26),
+                "Spotify’ın resmi giriş sayfası tarayıcıda açılır.",
+                16,
+                400,
+                INK,
+            );
+            c.text(
+                Rect(tx, 201, tw, 26),
+                "E-posta adresini ve şifreni yalnızca Spotify’a gir.",
+                15,
+                400,
+                DIM,
+            );
+            self.button(
+                c,
+                Rect(tx, 255, 235, 48),
+                "Spotify ile giriş yap",
+                true,
+                Action::Submit,
+            );
+            self.button(
+                c,
+                Rect(tx, 360, 190, 38),
+                "Bağlantı ayarları",
+                false,
+                Action::ClientSetup,
+            );
         } else {
-            c.text(Rect(tx, 106, tw, 36), "Hesabını bağla", 23, 700, INK);
-            c.text(Rect(tx,150,tw,24),"Kitaplık ve cihaz kontrolü için Spotify Premium ve bir Web API uygulaması gerekir.",15,400,DIM);
+            c.text(Rect(tx, 106, tw, 36), "Bağlantı ayarları", 23, 700, INK);
+            c.text(
+                Rect(tx, 150, tw, 24),
+                "Kendi Spotify uygulamanı kullanmak için Client ID gir.",
+                15,
+                400,
+                DIM,
+            );
             c.text(Rect(tx, 190, tw, 23), "Spotify Client ID", 14, 600, INK);
-            c.round(Rect(tx, 221, w - 456, 45), 9, INPUT);
+            c.round(Rect(tx, 221, w - X - 220, 45), 9, INPUT);
             self.button(
                 c,
                 Rect(w - 181, 221, 122, 45),
@@ -590,18 +1275,18 @@ impl App {
                 false,
                 Action::Open("https://developer.spotify.com/dashboard".into()),
             );
-            c.text(
-                Rect(tx + 211, 369, tw - 211, 39),
-                "Client Secret gerekmez.",
-                14,
-                400,
-                DIM,
+            self.button(
+                c,
+                Rect(tx + 211, 369, 145, 39),
+                "Geri dön",
+                false,
+                Action::ClientSetup,
             );
         }
         c.text(
             Rect(X, 448, inner, 26),
             if self.solo.enabled() {
-                "Soloist anahtarı ayrı tutulur. Buraya Web API Client ID değerini gir."
+                "Soloist bağlantısı ayrı yönetilir."
             } else {
                 "Yerel modda Windows’taki Spotify uygulamasını giriş yapmadan kontrol edebilirsin."
             },
@@ -613,25 +1298,32 @@ impl App {
 
     fn library(&mut self, c: &mut Canvas, w: i32, h: i32) {
         let width = w - X - 32;
-        let search = matches!(self.view, View::Search(_));
+        let search = matches!(self.view, View::Search(..));
         let mut top = 92;
         if search {
-            c.round(Rect(X, 95, width - 148, 46), 12, INPUT);
-            self.button(
-                c,
-                Rect(w - 168, 95, 136, 46),
-                if self.solo.enabled() && !self.connected {
-                    "Bağlantıdan çal"
-                } else if self.connected {
-                    "Ara"
-                } else {
-                    "Spotify’da ara"
-                },
-                true,
-                Action::Submit,
-            );
-            top = 164;
-            if !self.connected || matches!(&self.view,View::Search(q) if q.is_empty()) {
+            if let View::Search(_, selected) = self.view {
+                if self.connected {
+                    let mut left = X;
+                    for (k, name, span) in [
+                        (Kind::All, "Tümü", 62),
+                        (Kind::Track, "Şarkılar", 80),
+                        (Kind::Artist, "Sanatçılar", 99),
+                        (Kind::Album, "Albümler", 92),
+                        (Kind::Playlist, "Çalma listeleri", 132),
+                    ] {
+                        self.button(
+                            c,
+                            Rect(left, 90, span, 33),
+                            name,
+                            k == selected,
+                            Action::Filter(k),
+                        );
+                        left += span + 7;
+                    }
+                    top = 136;
+                }
+            }
+            if !self.connected || matches!(&self.view,View::Search(q,_) if q.is_empty()) {
                 c.text(
                     Rect(X, top, width, 30),
                     if self.solo.enabled() {
@@ -641,7 +1333,7 @@ impl App {
                             "Parça, albüm veya liste bağlantısını yapıştırıp Enter’a bas."
                         }
                     } else if self.connected {
-                        "Şarkı veya sanatçı adı yazıp Enter’a bas."
+                        "Şarkı, sanatçı, albüm veya çalma listesi ara."
                     } else {
                         "Yerel modda arama sonuçları Spotify uygulamasında açılır."
                     },
@@ -694,79 +1386,239 @@ impl App {
             }
             return;
         }
-        if matches!(self.view, View::Playlist(..)) {
-            self.button(
-                c,
-                Rect(X, top, 156, 34),
-                "‹   Çalma listeleri",
-                false,
-                Action::Go(View::Lists),
-            );
-            top += 50;
+        if let View::Playlist(list) = &self.view {
+            if !self.covers.images.contains_key(&list.art) {
+                self.track_covers.load(std::slice::from_ref(list), false);
+            }
+            self.playlist_header(c, width, &list.clone());
+            top = 192;
         }
-        if self.loading {
+        if let View::Album(item) | View::Artist(item) = self.view.clone() {
+            let album = matches!(self.view, View::Album(_));
+            self.track_covers.load(std::slice::from_ref(&item), false);
+            c.sleeve(X, 80, 86, self.track_covers.images.get(&item.art));
+            c.text(
+                Rect(X + 104, 88, width - 224, 37),
+                &item.title,
+                25,
+                700,
+                INK,
+            );
+            c.text(
+                Rect(X + 104, 128, width - 224, 26),
+                if album {
+                    &item.artist
+                } else {
+                    "Albümler ve single’lar"
+                },
+                15,
+                500,
+                DIM,
+            );
+            if album {
+                self.button(
+                    c,
+                    Rect(X + width - 112, 103, 112, 40),
+                    "▶  Çal",
+                    true,
+                    Action::Send(Command::Play(item.uri)),
+                );
+            }
+            top = 182;
+        }
+        if self.loading && self.items.is_empty() {
             c.text(Rect(X, top, width, 40), "Yükleniyor…", 16, 400, DIM);
             return;
         }
         if self.items.is_empty() {
             c.text(
                 Rect(X, top, width, 40),
-                "Bu sayfada gösterilecek sonuç yok.",
+                "Gösterilecek sonuç yok.",
                 16,
                 400,
                 DIM,
             );
         }
-        self.rows(c, w, h, top, false);
-        if self.offset > 0 {
-            self.button(
-                c,
-                Rect(X, h - 153, 108, 36),
-                "‹  Önceki",
-                false,
-                Action::Page(self.offset.saturating_sub(LIMIT)),
-            )
+        if self.view == View::Lists && self.grid {
+            self.playlist_grid(c, w, h, top);
+        } else {
+            self.rows(c, w, h, top, false);
         }
-        c.center(
-            Rect(X + 110, h - 153, width - 220, 36),
-            &format!("Sayfa {}", self.offset / LIMIT + 1),
-            14,
+        if self.loading {
+            c.center(Rect(X, h - 128, width, 28), "Yükleniyor…", 14, 500, DIM);
+        }
+    }
+    fn scrollbar(&mut self, c: &Canvas, w: i32, y: i32, height: i32, count: usize) {
+        self.scroll = self.scroll.min(count.saturating_sub(self.capacity));
+        if self.capacity < count {
+            let handle = (height * self.capacity as i32 / count as i32).max(16);
+            let pos = (height - handle) * self.scroll as i32 / (count - self.capacity) as i32;
+            c.round(Rect(w - 20, y, 4, height), 2, PANEL);
+            c.round(Rect(w - 20, y + pos, 4, handle), 2, DIM);
+        }
+    }
+    fn playlist_cover(&self, c: &mut Canvas, item: &Item, x: i32, y: i32, size: i32) {
+        if !c.artwork(
+            x,
+            y,
+            size,
+            self.covers
+                .images
+                .get(&item.art)
+                .or_else(|| self.track_covers.images.get(&item.art)),
+        ) {
+            let r = Rect(x, y, size, size);
+            c.round(r, 6, ACTIVE);
+            c.icon(r, "\u{e8fd}", size / 2, GREEN);
+        }
+    }
+    fn playlist_play(&mut self, c: &mut Canvas, item: &Item, x: i32, y: i32, radius: i32) {
+        let uri = format!("spotify:playlist:{}", item.uri);
+        let r = Rect(x - radius, y - radius, radius * 2, radius * 2);
+        let hot = self.target(r, Action::Send(Command::Play(uri)));
+        c.circle(x, y, radius + 2, NAV);
+        c.circle(x, y, radius, if hot { 0xe1ffad } else { GREEN });
+        c.icon(
+            Rect(x - radius + 1, y - radius, radius * 2, radius * 2),
+            "\u{e768}",
+            radius,
+            ON_ACCENT,
+        );
+    }
+    fn playlist_header(&mut self, c: &mut Canvas, width: i32, list: &Item) {
+        let right = X + width;
+        self.playlist_cover(c, list, X, 78, 96);
+        c.text(
+            Rect(X + 114, 76, width - 238, 40),
+            &list.title,
+            28,
+            700,
+            INK,
+        );
+        c.text(
+            Rect(X + 114, 115, width - 238, 26),
+            &list.artist,
+            16,
             400,
             DIM,
         );
-        if self.more {
-            self.button(
-                c,
-                Rect(w - 140, h - 153, 108, 36),
-                "Sonraki  ›",
-                false,
-                Action::Page(self.offset + LIMIT),
-            )
+        for (x, icon, action) in [
+            (114, "\u{e70f}", Action::Edit(Some(list.uri.clone()))),
+            (158, "\u{e74d}", Action::Delete(list.clone())),
+        ] {
+            let r = Rect(X + x, 144, 38, 34);
+            let hot = self.target(r, action);
+            c.round(r, 10, if hot { HOVER } else { PANEL });
+            c.icon(r, icon, 16, if x == 158 { 0xff8585 } else { INK });
+        }
+        self.button(
+            c,
+            Rect(X + 202, 145, 130, 32),
+            "Spotify’da aç",
+            false,
+            Action::Open(format!("https://open.spotify.com/playlist/{}", list.uri)),
+        );
+        self.playlist_play(c, list, right - 84, 126, 24);
+        let uri = format!("spotify:playlist:{}", list.uri);
+        let active = self
+            .player
+            .as_ref()
+            .is_some_and(|p| p.context == uri && p.shuffle);
+        let r = Rect(right - 48, 102, 48, 48);
+        let hot = self.target(r, Action::ShufflePlaylist(uri));
+        c.circle(
+            right - 24,
+            126,
+            24,
+            if hot {
+                HOVER
+            } else if active {
+                ACTIVE
+            } else {
+                PANEL
+            },
+        );
+        c.icon(r, "\u{e8b1}", 23, if active { GREEN } else { INK });
+        if active {
+            c.circle(right - 24, 143, 2, GREEN);
+        }
+        c.fill(Rect(X, 184, width, 1), LINE);
+    }
+    fn playlist_grid(&mut self, c: &mut Canvas, w: i32, h: i32, y: i32) {
+        let width = w - X - 32;
+        let height = h - 128 - y;
+        let cols = ((width + 12) / 140).max(1);
+        self.scroll = self.scroll * self.columns / cols as usize;
+        self.columns = cols as usize;
+        let pitch = (width + 12) / cols;
+        self.capacity = (height / 168).max(1) as usize;
+        let stride = (height / self.capacity as i32).min(pitch + 38);
+        let side = (pitch - 32).min(stride - 70).max(1);
+        self.scrollbar(c, w, y, height, self.items.len().div_ceil(self.columns));
+        let start = self.scroll * self.columns;
+        for i in 0..(self.capacity * self.columns).min(self.items.len() - start) {
+            let item = self.items[start + i].clone();
+            let left = X + i as i32 % cols * pitch;
+            let top = y + i as i32 / cols * stride;
+            let card = Rect(left, top, pitch - 12, stride - 10);
+            let hot = self.target(card, Action::Item(item.clone()));
+            c.round(card, 10, if hot { HOVER } else { PANEL });
+            let cover_x = left + (card.2 - side) / 2;
+            self.playlist_cover(c, &item, cover_x, top + 9, side);
+            self.playlist_play(c, &item, cover_x + side - 20, top + 9 + side - 20, 15);
+            c.text(
+                Rect(left + 10, top + side + 12, card.2 - 20, 22),
+                &item.title,
+                15,
+                600,
+                INK,
+            );
+            c.text(
+                Rect(left + 10, top + side + 34, card.2 - 20, 20),
+                &item.artist,
+                13,
+                400,
+                DIM,
+            );
         }
     }
-    fn rows(&mut self, c: &mut Canvas, w: i32, h: i32, y: i32, history: bool) {
+    pub(super) fn rows(&mut self, c: &mut Canvas, w: i32, h: i32, y: i32, history: bool) {
+        let height = h - if history { 112 } else { 128 } - y;
+        self.capacity = (height / 56).max(1) as usize;
+        self.scrollbar(
+            c,
+            w,
+            y,
+            height,
+            if history {
+                self.history.len().saturating_sub(1)
+            } else {
+                self.items.len()
+            },
+        );
+        let width = w - X - 32;
         let data = if history {
             &self.history[1..]
         } else {
             &self.items[..]
         };
-        let end = h - if history { 112 } else { 162 };
-        self.capacity = ((end - y) / 56).max(1) as usize;
-        self.scroll = self.scroll.min(data.len().saturating_sub(self.capacity));
-        let width = w - X - 32;
-        if self.capacity < data.len() {
-            let height = end - y;
-            let handle = height * self.capacity as i32 / data.len() as i32;
-            let pos = (height - handle) * self.scroll as i32 / (data.len() - self.capacity) as i32;
-            c.round(Rect(w - 20, y, 4, height), 2, PANEL);
-            c.round(Rect(w - 20, y + pos, 4, handle), 2, DIM);
-        }
         let rows = data
             .iter()
             .skip(self.scroll)
             .take(self.capacity)
             .cloned()
             .collect::<Vec<_>>();
+        let tracks = self.view != View::Lists;
+        if tracks {
+            if self.track_covers.queued.len() > 64
+                && rows
+                    .iter()
+                    .any(|v| !self.track_covers.queued.contains(&v.art) && !v.art.is_empty())
+            {
+                self.track_covers = Default::default();
+            }
+            self.track_covers.load(&rows, false);
+        }
         for (i, item) in rows.into_iter().enumerate() {
             let yy = y + i as i32 * 56;
             let r = Rect(X, yy, width, 54);
@@ -774,103 +1626,389 @@ impl App {
             if hot {
                 c.round(r, 9, HOVER)
             }
-            let current = self.player.as_ref().is_some_and(|p| p.item == item);
-            if hot || current {
-                c.icon(
-                    Rect(X, yy, 43, 54),
-                    if self.view == View::Lists {
-                        "\u{e76c}"
-                    } else {
-                        "\u{e768}"
-                    },
-                    15,
-                    GREEN,
+            let current = self.player.as_ref().is_some_and(|p| {
+                if item.uri.is_empty() {
+                    p.item == item
+                } else {
+                    p.item.uri == item.uri
+                }
+            });
+            if self.view == View::Lists
+                || (matches!(self.view, View::Search(..)) && api::valid_id(&item.uri))
+            {
+                self.playlist_cover(c, &item, X + 4, yy + 5, 44);
+                self.playlist_play(c, &item, X + 41, yy + 40, 11);
+                c.text(
+                    Rect(X + 62, yy + 3, width - 112, 24),
+                    &item.title,
+                    16,
+                    600,
+                    INK,
                 );
+                c.text(
+                    Rect(X + 62, yy + 27, width - 112, 22),
+                    &format!("Çalma listesi · {}", item.artist),
+                    14,
+                    400,
+                    DIM,
+                );
+                c.icon(
+                    Rect(w - 78, yy, 46, 54),
+                    "\u{e76c}",
+                    14,
+                    if hot { GREEN } else { DIM },
+                );
+                continue;
+            }
+            if item.uri.starts_with("spotify:artist:") || item.uri.starts_with("spotify:album:") {
+                let album = item.uri.starts_with("spotify:album:");
+                c.sleeve(X + 4, yy + 4, 46, self.track_covers.images.get(&item.art));
+                c.text(
+                    Rect(X + 64, yy + 3, width - 130, 25),
+                    &item.title,
+                    16,
+                    650,
+                    INK,
+                );
+                let detail = if album {
+                    format!("Albüm · {}  {}", item.artist, item.album)
+                } else {
+                    "Sanatçı".to_owned()
+                };
+                c.text(
+                    Rect(X + 64, yy + 28, width - 130, 22),
+                    &detail,
+                    14,
+                    400,
+                    DIM,
+                );
+                c.icon(
+                    Rect(w - 78, yy, 46, 54),
+                    "\u{e76c}",
+                    15,
+                    if hot { GREEN } else { DIM },
+                );
+                continue;
+            }
+            if hot || current {
+                c.icon(Rect(X, yy, 43, 54), "\u{e768}", 15, GREEN);
             } else {
                 c.center(
                     Rect(X, yy, 43, 54),
-                    &format!("{:02}", self.offset as usize + self.scroll + i + 1),
+                    &format!("{:02}", self.scroll + i + 1),
                     14,
                     400,
                     DIM,
                 );
             }
+            let extra = if tracks {
+                let r = Rect(X + 46, yy + 6, 42, 42);
+                if !c.artwork(r.0, r.1, r.2, self.track_covers.images.get(&item.art)) {
+                    c.round(r, 5, PANEL);
+                    c.icon(r, "\u{e8d6}", 18, DIM);
+                }
+                49
+            } else {
+                0
+            };
             c.text(
-                Rect(X + 50, yy + 3, width / 2 - 18, 24),
+                Rect(X + 50 + extra, yy + 3, width / 2 - 18 - extra, 24),
                 &item.title,
                 16,
                 600,
                 if current { GREEN } else { INK },
             );
             c.text(
-                Rect(X + 50, yy + 27, width / 2 - 18, 22),
+                Rect(X + 50 + extra, yy + 27, width / 2 - 18 - extra, 22),
                 &item.artist,
                 14,
                 400,
                 DIM,
             );
+            let can_queue = item.uri.starts_with("spotify:track:");
+            let remove = match &self.view {
+                View::Playlist(list) if !history && can_queue => Some(list.uri.clone()),
+                _ => None,
+            };
+            let duration_x = if remove.is_some() { w - 209 } else { w - 98 };
             c.text(
-                Rect(X + width / 2 + 52, yy, width / 2 - 133, 54),
+                Rect(
+                    X + width / 2 + 52,
+                    yy,
+                    width / 2
+                        - if remove.is_some() {
+                            235
+                        } else if can_queue {
+                            180
+                        } else {
+                            133
+                        },
+                    54,
+                ),
                 &item.album,
                 14,
                 400,
                 DIM,
             );
+            if can_queue {
+                self.enqueue_button(c, Rect(w - 142, yy + 8, 38, 38), &item);
+            }
+            if let Some(playlist) = remove {
+                let r = Rect(w - 80, yy + 8, 38, 38);
+                let pending = self
+                    .removing
+                    .as_ref()
+                    .is_some_and(|(id, uri)| *id == playlist && *uri == item.uri);
+                let hover = self.target(
+                    r,
+                    Action::Send(Command::RemoveTrack {
+                        playlist,
+                        uri: item.uri.clone(),
+                    }),
+                );
+                if hover {
+                    c.round(r, 9, 0x49262c);
+                }
+                c.icon(
+                    r,
+                    if pending { "\u{e712}" } else { "\u{e74d}" },
+                    16,
+                    if hover { 0xff9095 } else { DIM },
+                );
+            }
             if item.duration > 0 {
                 c.center(
-                    Rect(w - 98, yy, 60, 54),
+                    Rect(duration_x, yy, 60, 54),
                     &clock(item.duration),
                     14,
                     400,
                     DIM,
                 );
             } else {
-                c.icon(Rect(w - 98, yy, 60, 54), "\u{e76c}", 14, DIM);
+                c.icon(Rect(duration_x, yy, 60, 54), "\u{e76c}", 14, DIM);
             }
         }
     }
-    fn controls(&mut self, c: &mut Canvas, w: i32, h: i32, mini: bool) {
-        let y = if mini { 0 } else { h - 98 };
+    fn enqueue_button(&mut self, c: &mut Canvas, r: Rect, item: &Item) {
+        let hot = self.target(r, Action::Send(Command::Enqueue(item.uri.clone())));
+        if hot {
+            c.round(r, 9, HOVER);
+        }
+        let (x, y) = (r.0 + r.2 / 2, r.1 + r.3 / 2);
+        let color = if hot { GREEN } else { DIM };
+        for (dy, len) in [(-7, 17), (-1, 10), (5, 8)] {
+            c.round(Rect(x - 10, y + dy, len, 2), 1, color);
+        }
+        c.round(Rect(x + 2, y + 4, 10, 2), 1, color);
+        c.round(Rect(x + 6, y, 2, 10), 1, color);
+    }
+    fn queue_panel(&mut self, c: &mut Canvas, w: i32, h: i32) {
+        let r = queue::panel_rect(w, h);
+        let Rect(x, y, width, height) = r;
+        self.target(r, Action::QueuePanel);
+        c.round(r, 15, LINE);
+        c.round(Rect(x + 1, y + 1, width - 2, height - 2), 14, PANEL);
+        c.text(
+            Rect(x + 18, y + 8, width - 75, 36),
+            "Sıradaki şarkılar",
+            18,
+            700,
+            INK,
+        );
+        let close = Rect(x + width - 45, y + 8, 34, 34);
+        let hot = self.target(close, Action::ToggleQueue);
+        c.icon(close, "\u{e711}", 14, if hot { GREEN } else { DIM });
+        c.fill(Rect(x + 15, y + 51, width - 30, 1), LINE);
+        if self.queue.items.is_empty() {
+            c.center(
+                Rect(x + 6, y + 56, width - 12, height - 64),
+                if self.offline.active() {
+                    "Klasörün sonundasın."
+                } else if self.queue_available() {
+                    self.queue.status()
+                } else {
+                    "Spotify hesabını bağla."
+                },
+                15,
+                500,
+                DIM,
+            );
+            return;
+        }
+        let capacity = ((height - 62) / 50).max(1) as usize;
+        let count = self.queue.items.len();
+        self.queue.scroll = self.queue.scroll.min(count.saturating_sub(capacity));
+        let visible = &self.queue.items[self.queue.scroll..count.min(self.queue.scroll + capacity)];
+        self.track_covers.load(visible, false);
+        for (i, item) in visible.iter().enumerate() {
+            let n = i + self.queue.scroll;
+            let top = y + 57 + 50 * i as i32;
+            let color = if n == 0 { GREEN } else { INK };
+            c.center(
+                Rect(x + 6, top, 31, 48),
+                &(n + 1).to_string(),
+                13,
+                600,
+                color,
+            );
+            c.sleeve(x + 40, top + 5, 38, self.track_covers.images.get(&item.art));
+            c.text(
+                Rect(x + 89, top + 2, width - 111, 23),
+                &item.title,
+                15,
+                600,
+                color,
+            );
+            c.text(
+                Rect(x + 89, top + 24, width - 111, 21),
+                &item.artist,
+                13,
+                400,
+                DIM,
+            );
+        }
+        if count > capacity {
+            let rail = height - 72;
+            let len = (rail * capacity as i32 / count as i32).max(18);
+            let pos = (rail - len) * self.queue.scroll as i32 / (count - capacity) as i32;
+            c.round(Rect(x + width - 9, y + 59 + pos, 3, len), 1, DIM);
+        }
+    }
+    fn controls(&mut self, c: &mut Canvas, w: i32, h: i32) {
+        let y = h - 98;
         let p = self.player.clone().unwrap_or_default();
         let active = self.player.is_some();
         c.fill(Rect(0, y, w, h - y), NAV);
         c.fill(Rect(0, y, w, 1), LINE);
+        radio::trim(c, self.theme.2, w, y);
         c.sleeve(20, y + 21, 54, p.cover.as_ref());
-        let cx = if mini { w - 147 } else { w / 2 };
-        let nw = if mini { cx - 183 } else { cx - 290 };
+        let cx = w / 2;
+        let nw = cx - 235;
+        self.target(Rect(14, y + 15, 68, 68), Action::Go(View::Home));
+        let title = Rect(88, y + 23, nw, 23);
+        let hot = active && self.target(title, Action::SongLink(None));
         c.text(
-            Rect(88, y + 23, nw, 23),
+            title,
             if active { &p.item.title } else { "Spotirust" },
             16,
             600,
-            INK,
+            if hot { GREEN } else { INK },
         );
-        c.text(
-            Rect(88, y + 48, nw, 22),
-            if active {
-                &p.item.artist
-            } else {
+        if active {
+            let mut x = 88;
+            let end = x + nw;
+            for i in 0..p.item.artists.len().max(1) {
+                let name = p
+                    .item
+                    .artists
+                    .get(i)
+                    .map_or(&p.item.artist, |(_, name)| name);
+                if name.is_empty() || end - x < 14 {
+                    break;
+                }
+                let width = (c.text_width(name, 14, 400) + 1).min(end - x);
+                let link = Rect(x, y + 48, width, 22);
+                let hover = self.target(link, Action::SongLink(Some(i)));
+                c.text(link, name, 14, 400, if hover { GREEN } else { DIM });
+                x += width;
+                if i + 1 < p.item.artists.len() && end - x >= 22 {
+                    c.text(Rect(x, y + 48, 8, 22), ",", 14, 400, DIM);
+                    x += 8;
+                } else {
+                    break;
+                }
+            }
+        } else {
+            c.text(
+                Rect(88, y + 48, nw, 22),
                 if self.solo.enabled() {
                     self.solo.mode.label()
                 } else {
                     "Spotify bekleniyor"
-                }
+                },
+                14,
+                400,
+                DIM,
+            );
+        }
+        let cy = y + 34;
+        let qr = Rect(cx + 178, cy - 16, 72, 32);
+        let hover = self.target(qr, Action::ToggleQueue);
+        c.round(
+            qr,
+            16,
+            if self.queue.open {
+                ACTIVE
+            } else if hover {
+                HOVER
+            } else {
+                PANEL
             },
-            14,
-            400,
-            DIM,
         );
-        let cy = y + if mini { 44 } else { 34 };
+        let color = if self.queue.open { GREEN } else { INK };
+        c.icon(Rect(qr.0 + 7, qr.1, 21, 32), "\u{e8fd}", 14, color);
+        c.text(Rect(qr.0 + 31, qr.1, 39, 32), "Sıra", 13, 600, color);
+        let add = Rect(cx + 134, cy - 20, 40, 40);
+        let hot = self.target(add, Action::AddTrack);
+        let added = self.added();
+        if hot {
+            c.circle(cx + 154, cy, 19, HOVER);
+        }
+        c.icon(
+            add,
+            if self.adding {
+                "\u{e712}"
+            } else if added {
+                "\u{e73e}"
+            } else {
+                "\u{e710}"
+            },
+            19,
+            if added || hot { GREEN } else { INK },
+        );
+        for (dx, icon, on, cmd) in [
+            (-108, "\u{e8b1}", p.shuffle, Command::Shuffle(!p.shuffle)),
+            (
+                108,
+                if p.repeat == Repeat::Track {
+                    "\u{e8ed}"
+                } else {
+                    "\u{e8ee}"
+                },
+                p.repeat != Repeat::Off,
+                Command::Repeat(p.repeat.next()),
+            ),
+        ] {
+            let r = Rect(cx + dx - 21, cy - 21, 42, 42);
+            let hot = self.target(r, Action::Send(cmd));
+            if hot {
+                c.circle(cx + dx, cy, 19, HOVER);
+            }
+            c.icon(
+                r,
+                icon,
+                19,
+                if on {
+                    GREEN
+                } else if hot {
+                    INK
+                } else {
+                    DIM
+                },
+            );
+            if on {
+                c.circle(cx + dx, cy + 16, 2, GREEN);
+            }
+        }
         for (delta, icon, cmd) in [
             (-54, "\u{e892}", Command::Previous),
-            (
-                0,
-                if p.playing { "\u{e769}" } else { "\u{e768}" },
-                Command::Toggle,
-            ),
+            (0, "", Command::Toggle),
             (54, "\u{e893}", Command::Next),
         ] {
             let r = Rect(cx + delta - 21, cy - 21, 42, 42);
+            if self.theme.2 == MiniTheme::Winamp && delta != 0 {
+                radio::key(c, r, false);
+            }
             let hot = self.target(
                 r,
                 if !active && !self.connected && !self.solo.enabled() {
@@ -880,21 +2018,19 @@ impl App {
                 },
             );
             if delta == 0 {
-                c.circle(cx, cy, if hot { 23 } else { 21 }, GREEN)
+                c.circle(cx, cy, if hot { 23 } else { 21 }, GREEN);
+                c.transport_symbol(cx, cy, p.playing, ON_ACCENT);
+                continue;
             } else if hot {
                 c.circle(cx + delta, cy, 19, HOVER)
             }
-            c.icon(r, icon, 18, if delta == 0 { NAV } else { INK });
+            c.icon(r, icon, 18, INK);
         }
         let pos = p.progress(self.updated);
         let duration = p.item.duration;
-        let span = if mini {
-            w - 40
-        } else {
-            (w * 32 / 100).min(500)
-        };
-        let start = if mini { 20 } else { cx - span / 2 };
-        let py = if mini { h - 12 } else { y + 74 };
+        let span = (w * 32 / 100).min(500);
+        let start = cx - span / 2;
+        let py = y + 74;
         c.round(Rect(start, py - 2, span, 4), 2, LINE);
         if duration != 0 {
             let hot = self.target(Rect(start, py - 9, span, 18), Action::Seek);
@@ -904,11 +2040,7 @@ impl App {
                 c.circle(start + n, py, 5, GREEN)
             }
         }
-        if mini {
-            let r = Rect(w - 56, y + 23, 42, 42);
-            let hot = self.target(r, Action::Mini);
-            c.icon(r, "\u{e740}", 18, if hot { GREEN } else { DIM });
-        } else {
+        {
             c.center(Rect(start - 54, py - 12, 50, 24), &clock(pos), 13, 400, DIM);
             c.center(
                 Rect(start + span + 4, py - 12, 50, 24),
@@ -927,13 +2059,7 @@ impl App {
                 INK,
             );
             if let Some(volume) = p.volume {
-                let _ = self.target(Rect(end + 33, y + 54, 117, 21), Action::Volume);
-                c.round(Rect(end + 33, y + 63, 117, 4), 2, LINE);
-                c.round(
-                    Rect(end + 33, y + 63, (117 * volume.min(100) / 100) as i32, 4),
-                    2,
-                    GREEN,
-                );
+                self.volume_bar(c, Rect(end + 25, y + 53, 133, 24), volume, GREEN, LINE);
             } else {
                 let r = Rect(end + 33, y + 50, 145, 24);
                 let hot = self.target(

@@ -7,7 +7,10 @@ mod install;
 mod local;
 mod protocol;
 mod soloist;
+mod spectrum;
+mod theme;
 mod ui;
+mod vault;
 
 use std::{
     ptr::null,
@@ -59,6 +62,8 @@ fn open(url: &str) -> Result<()> {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Item {
+    album_id: String,
+    artists: Vec<(String, String)>,
     title: String,
     artist: String,
     album: String,
@@ -66,8 +71,35 @@ struct Item {
     uri: String,
     art: String,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Repeat {
+    #[default]
+    Off,
+    Context,
+    Track,
+}
+impl Repeat {
+    fn parse(value: &str) -> Self {
+        match value {
+            "context" => Self::Context,
+            "track" => Self::Track,
+            _ => Self::Off,
+        }
+    }
+    fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Context,
+            Self::Context => Self::Track,
+            Self::Track => Self::Off,
+        }
+    }
+}
 #[derive(Clone, Debug, Default)]
 struct Player {
+    context: String,
+    context_name: String,
+    shuffle: bool,
+    repeat: Repeat,
     item: Item,
     playing: bool,
     position: u32,
@@ -85,14 +117,39 @@ impl Player {
         self.position.saturating_add(delta).min(self.item.duration)
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    All,
+    Track,
+    Artist,
+    Album,
+    Playlist,
+}
+impl Kind {
+    fn key(self) -> &'static str {
+        match self {
+            Self::All => "track,artist,album,playlist",
+            Self::Track => "track",
+            Self::Artist => "artist",
+            Self::Album => "album",
+            Self::Playlist => "playlist",
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum View {
+    Discover,
+    Artist(Item),
+    Album(Item),
     Home,
-    Search(String),
+    Search(String, Kind),
     Liked,
     Lists,
-    Playlist(String, String),
+    Playlist(Item),
     Account,
+    Settings,
+    Editor(Option<String>),
+    Downloads,
     Soloist,
 }
 #[derive(Clone, Debug)]
@@ -100,27 +157,77 @@ struct Page {
     items: Vec<Item>,
     more: bool,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SaveTrack {
+    uri: String,
+    playlist: Option<String>,
+}
 #[derive(Clone, Debug)]
 enum Command {
+    DeleteList(String),
+    AddTo(String, Item),
+    ReadPlaylist(String),
+    WritePlaylist(PlaylistDraft),
+    Enqueue(String),
+    Queue,
+    Renew(Option<SaveTrack>),
+    Save(SaveTrack),
+    RemoveTrack { playlist: String, uri: String },
     Poll,
     Toggle,
+    Pause,
+    ResumeAt(u32),
     Next,
     Previous,
     Seek(u32),
     Volume(u32),
+    Shuffle(bool),
+    Repeat(Repeat),
+    PlayInList(String, String),
     Play(String),
     Browse(View, u32),
+    Remember(String),
+    PlaylistInfo(String),
+    TrackInfo(String),
+    ArtistInfo(String, String),
+    Recent,
+    Restore,
     Login(String),
     Logout,
 }
+#[derive(Clone, Debug, Default)]
+struct PlaylistDraft {
+    id: Option<String>,
+    title: String,
+    description: String,
+    cover: Option<Arc<[u8]>>,
+}
 enum Reply {
+    PlaylistRead(PlaylistDraft, String),
+    PlaylistWritten(Item, bool),
+    Queued,
+    Queue(Vec<Item>),
+    AccessDenied { registration: bool },
+    NeedPermission,
+    Renewed,
+    Added(Option<String>),
+    Deleted(String),
+    Removed,
     Player(Option<Player>),
     Page(Page),
-    Connected,
+    Connected(String, Vec<String>, bool, String),
+    Recent(Vec<String>, Vec<Item>, Option<String>),
+    PlaylistInfo(Option<Item>),
+    TrackInfo(Item),
+    ArtistInfo(Option<Item>),
+    Stored,
+    NoAccount,
+    Offline(String),
+    Expired(String),
     Disconnected,
     Refresh,
 }
-type Answer = (bool, Command, Result<Reply>);
+type Answer = (bool, Command, Result<Reply>, bool);
 type Sender = mpsc::SyncSender<Command>;
 
 fn worker(remote: bool, tx: mpsc::Sender<Answer>, cancel: Arc<AtomicBool>) -> Sender {
@@ -137,7 +244,7 @@ fn worker(remote: bool, tx: mpsc::Sender<Answer>, cancel: Arc<AtomicBool>) -> Se
                 } else {
                     local.handle(&command)
                 };
-                if tx.send((remote, command, result)).is_err() {
+                if tx.send((remote, command, result, web.saved)).is_err() {
                     break;
                 }
             }

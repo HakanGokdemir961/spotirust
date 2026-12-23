@@ -1,4 +1,4 @@
-//! Authorization Code + PKCE. No client secret, file or persistent token store.
+//! Authorization Code + PKCE. The browser handles passwords. Only the refresh session is persisted.
 use crate::{fail, open, Result};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -16,7 +16,7 @@ use windows::{
 };
 
 pub const REDIRECT: &str = "http://127.0.0.1:43821/callback";
-const SCOPE:&str="user-library-read playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state";
+const SCOPE:&str="ugc-image-upload user-library-read playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state user-read-recently-played user-library-modify playlist-modify-public playlist-modify-private";
 
 pub fn encode(s: &str) -> Result<String> {
     Ok(Uri::EscapeComponent(&HSTRING::from(s))?.to_string())
@@ -81,7 +81,23 @@ fn receive(mut stream: TcpStream, state: &str) -> Option<Result<String>> {
     result
 }
 
-pub fn authorize(id: &str, cancel: &AtomicBool) -> Result<String> {
+fn open_login(url: &str) -> Result<()> {
+    for root in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+        if let Some(dir) = std::env::var_os(root) {
+            let chrome =
+                std::path::PathBuf::from(dir).join(r"Google\Chrome\Application\chrome.exe");
+            if chrome.is_absolute()
+                && chrome.is_file()
+                && std::process::Command::new(chrome).arg(url).spawn().is_ok()
+            {
+                return Ok(());
+            }
+        }
+    }
+    open(url)
+}
+
+pub fn authorize(id: &str, cancel: &AtomicBool, prompt: bool) -> Result<String> {
     if !valid_client(id) {
         return Err(fail("32 karakterli Spotify Client ID gir."));
     }
@@ -93,7 +109,7 @@ pub fn authorize(id: &str, cancel: &AtomicBool) -> Result<String> {
     let verifier = base64url(Crypto::GenerateRandom(64)?)?;
     let state = base64url(Crypto::GenerateRandom(32)?)?;
     let redirect = encode(REDIRECT)?;
-    open(&format!("https://accounts.spotify.com/authorize?client_id={id}&response_type=code&redirect_uri={redirect}&scope={}&state={state}&code_challenge_method=S256&code_challenge={}",encode(SCOPE)?,challenge(&verifier)?))?;
+    open_login(&format!("https://accounts.spotify.com/authorize?client_id={id}&response_type=code&show_dialog={prompt}&redirect_uri={redirect}&scope={}&state={state}&code_challenge_method=S256&code_challenge={}",encode(SCOPE)?,challenge(&verifier)?))?;
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(150) && !cancel.load(Ordering::Relaxed) {
         match listener.accept() {
