@@ -70,6 +70,8 @@ struct Item {
     duration: u32,
     uri: String,
     art: String,
+    /// Listed by Spotify but not playable any more.
+    unavailable: bool,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Repeat {

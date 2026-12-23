@@ -1,9 +1,26 @@
 use super::*;
 
 enum Row {
+    Banner,
+    /// Second half of the banner; a greeting line once the banner scrolled away.
+    Greeting,
     Heading(&'static str),
     Artists(Vec<Item>),
     Music(Vec<Item>, bool),
+}
+
+fn greeting() -> &'static str {
+    let hour = unsafe {
+        let mut now = std::mem::zeroed();
+        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut now);
+        now.wHour
+    };
+    match hour {
+        5..=10 => "Günaydın",
+        11..=17 => "İyi günler",
+        18..=22 => "İyi akşamlar",
+        _ => "İyi geceler",
+    }
 }
 
 impl App {
@@ -64,6 +81,47 @@ impl App {
         artists.truncate(8);
         artists
     }
+    fn banner(&mut self, c: &mut Canvas, r: Rect) {
+        let Rect(x, y, w, h) = r;
+        let hot = self.target(r, Action::Go(View::Home));
+        let p = self.player.clone();
+        let pos = p.as_ref().map_or(0, |p| p.progress(self.updated));
+        c.gradient(r, 16, tint(c, if hot { 44 } else { 34 }), PANEL);
+        radio::emblem(c, self.theme.2, r, pos);
+        round_corners(c, r, 16);
+        let cover = p.as_ref().and_then(|p| p.cover.as_ref());
+        let side = h - 28;
+        c.sleeve(x + 14, y + 14, side, cover);
+        let left = x + side + 32;
+        let width = w * 58 / 100 - side - 32;
+        c.text(
+            Rect(left, y + 11, width, 20),
+            match &p {
+                Some(p) if p.playing => "ŞİMDİ ÇALIYOR",
+                Some(_) => "DURAKLATILDI",
+                None => "SPOTIRUST",
+            },
+            12,
+            700,
+            GREEN,
+        );
+        c.text(
+            Rect(left, y + 29, width, 38),
+            p.as_ref()
+                .map_or_else(|| greeting(), |p| p.item.title.as_str()),
+            26,
+            700,
+            INK,
+        );
+        c.text(
+            Rect(left, y + 66, width, 24),
+            p.as_ref()
+                .map_or("Bugün ne dinlemek istersin?", |p| p.item.artist.as_str()),
+            15,
+            500,
+            INK,
+        );
+    }
     pub(super) fn discover(&mut self, c: &mut Canvas, w: i32, h: i32) {
         let width = w - X - 32;
         self.button(
@@ -113,6 +171,7 @@ impl App {
             self.home(c, w, h);
             return;
         }
+        rows.splice(0..0, [Row::Banner, Row::Greeting]);
         self.home_rows = rows.len();
         let top = 77;
         let height = h - 110 - top;
@@ -127,7 +186,13 @@ impl App {
         {
             let y = top + 60 * i as i32;
             match row {
-                Row::Heading(title) => c.text(Rect(X, y + 8, width, 46), title, 20, 700, INK),
+                Row::Banner => self.banner(c, Rect(X, y + 4, width, 112)),
+                Row::Greeting if i > 0 => (),
+                Row::Greeting => c.text(Rect(X, y + 6, width, 46), greeting(), 26, 700, INK),
+                Row::Heading(title) => {
+                    c.round(Rect(X, y + 22, 4, 20), 2, GREEN);
+                    c.text(Rect(X + 14, y + 8, width - 14, 46), title, 20, 700, INK);
+                }
                 Row::Artists(items) => {
                     let pitch = (width + 10) / if width < 700 { 3 } else { 4 };
                     for (j, artist) in items.into_iter().enumerate() {
@@ -142,7 +207,7 @@ impl App {
                         };
                         let hot = self.target(r, action);
                         c.round(r, 10, if hot { HOVER } else { PANEL });
-                        if !c.artwork(x + 5, y + 5, 42, self.track_covers.images.get(&artist.art)) {
+                        if !c.avatar(x + 5, y + 5, 42, self.track_covers.images.get(&artist.art)) {
                             c.circle(x + 26, y + 26, 20, ACTIVE);
                             let initial = artist
                                 .title

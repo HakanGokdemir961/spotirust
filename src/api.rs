@@ -18,6 +18,7 @@ use windows::{
 };
 
 pub const LIMIT: u32 = 10;
+const REMOVED: &str = "Spotify’dan kaldırılmış şarkı";
 const TOKEN: &str = "https://accounts.spotify.com/api/token";
 const API: &str = "https://api.spotify.com/v1";
 
@@ -86,6 +87,8 @@ pub struct Web {
     responses: std::collections::VecDeque<(i32, String)>,
     expires: Option<Instant>,
     cooldown: Option<Instant>,
+    /// Availability lookups pause until then after a failed one.
+    market_retry: Option<Instant>,
     playing: bool,
     cover: Option<(String, Arc<[u8]>)>,
 }
@@ -158,9 +161,91 @@ fn track(obj: &Json) -> Option<Item> {
         album_id: album.as_ref().map(|a| string(a, "id")).unwrap_or_default(),
         album: album.map(|a| string(&a, "name")).unwrap_or_default(),
         duration: number(obj, "duration_ms"),
+        unavailable: playable(obj) == Some(false),
         uri: format!("spotify:track:{id}"),
         art,
     })
+}
+/// `None` when Spotify says nothing about this track's availability.
+fn playable(obj: &Json) -> Option<bool> {
+    if obj.GetNamedBoolean(&"is_playable".into()) == Ok(false)
+        || obj.GetNamedObject(&"restrictions".into()).is_ok()
+        // Withdrawn songs can keep their id and lose every other field.
+        || obj
+            .GetNamedString(&"name".into())
+            .is_ok_and(|name| name.is_empty())
+    {
+        return Some(false);
+    }
+    obj.GetNamedBoolean(&"is_playable".into()).ok()
+}
+/// A playlist row that no longer points to a playable Spotify track.
+fn missing(row: &Json, inner: Option<&Json>) -> Option<Item> {
+    let named = inner
+        .map(|t| string(t, "name"))
+        .filter(|name| !name.is_empty());
+    if let Some(t) = inner {
+        let kind = string(t, "type");
+        if !kind.is_empty() && kind != "track" {
+            return None;
+        }
+    }
+    let flag = |o: &Json| o.GetNamedBoolean(&"is_local".into()) == Ok(true);
+    let local = flag(row) || inner.is_some_and(flag);
+    let artists = inner.map(credits).unwrap_or_default();
+    Some(Item {
+        title: named.unwrap_or_else(|| REMOVED.into()),
+        artist: if local {
+            "Yerel dosya".into()
+        } else {
+            names(&artists)
+        },
+        album: inner
+            .and_then(|t| t.GetNamedObject(&"album".into()).ok())
+            .map(|a| string(&a, "name"))
+            .unwrap_or_default(),
+        duration: inner.map(|t| number(t, "duration_ms")).unwrap_or_default(),
+        unavailable: true,
+        ..Default::default()
+    })
+}
+fn content(row: &Json) -> Option<Json> {
+    row.GetNamedObject(&"item".into())
+        .or_else(|_| row.GetNamedObject(&"track".into()))
+        .ok()
+}
+/// Marks tracks that the same page, read for the listener's market, reports
+/// as unavailable. Ids stay those of the playlist: Spotify may substitute
+/// others in the market view, and they would not match when removing a song.
+fn mark_unavailable(data: &Json, market: &Json, page: &mut Page) {
+    let rows = |o: &Json| o.GetNamedArray(&"items".into()).ok();
+    let (Some(rows), Some(seen)) = (rows(data), rows(market)) else {
+        return;
+    };
+    if rows.Size() != seen.Size() {
+        return;
+    }
+    let mut next = 0;
+    for i in 0..rows.Size().unwrap_or_default() {
+        let Some(id) = rows
+            .GetObjectAt(i)
+            .ok()
+            .and_then(|row| content(&row))
+            .map(|t| string(&t, "id"))
+            .filter(|id| valid_id(id))
+        else {
+            continue;
+        };
+        let uri = format!("spotify:track:{id}");
+        let Some(at) = page.items[next..].iter().position(|t| t.uri == uri) else {
+            continue;
+        };
+        next += at + 1;
+        let gone = seen
+            .GetObjectAt(i)
+            .is_ok_and(|row| content(&row).is_none_or(|t| playable(&t) == Some(false)));
+        page.items[next - 1].unavailable |= gone;
+    }
 }
 fn playlist(row: &Json) -> Option<Item> {
     let id = string(row, "id");
@@ -282,11 +367,13 @@ fn page(obj: &Json, view: &View) -> Result<Page> {
         } else if matches!(view, View::Artist(_)) {
             items.extend(catalog(&row, Kind::Album));
         } else {
-            let inner = row
-                .GetNamedObject(&"item".into())
-                .or_else(|_| row.GetNamedObject(&"track".into()))
-                .unwrap_or(row);
+            let found = content(&row);
+            let listed = matches!(view, View::Playlist(_));
+            let inner = found.clone().unwrap_or_else(|| row.clone());
             if let Some(mut song) = track(&inner) {
+                if song.title.is_empty() {
+                    song.title = REMOVED.into();
+                }
                 if let View::Album(album) = view {
                     song.album_id = album
                         .uri
@@ -302,6 +389,8 @@ fn page(obj: &Json, view: &View) -> Result<Page> {
                     }
                 }
                 items.push(song)
+            } else if listed {
+                items.extend(missing(&row, found.as_ref()));
             }
         }
     }
@@ -597,6 +686,23 @@ impl Web {
             return self.request(method, &url, body);
         }
         result
+    }
+
+    /// Optional second look at a page. Its failure never affects the list.
+    fn market_page(&mut self, path: &str) -> Option<Json> {
+        if self.market_retry.is_some_and(|at| Instant::now() < at) {
+            return None;
+        }
+        let url = format!("{API}{path}&market=from_token");
+        let denied = (self.access_denied, self.scope_denied);
+        let expires = self.expires;
+        let result = self.request("GET", &url, None);
+        if result.is_err() {
+            (self.access_denied, self.scope_denied) = denied;
+            self.expires = expires;
+            self.market_retry = Some(Instant::now() + Duration::from_secs(300));
+        }
+        result.ok().flatten()
     }
 
     pub(crate) fn image(&mut self, url: &str) -> Result<Arc<[u8]>> {
@@ -1104,7 +1210,13 @@ impl Web {
                 let data = self
                     .api("GET", &route(view, *offset)?, None)?
                     .ok_or_else(|| fail("Liste alınamadı."))?;
-                return Ok(Reply::Page(page(&data, view)?));
+                let mut result = page(&data, view)?;
+                if matches!(view, View::Playlist(_) | View::Liked) && !result.items.is_empty() {
+                    if let Some(market) = self.market_page(&route(view, *offset)?) {
+                        mark_unavailable(&data, &market, &mut result);
+                    }
+                }
+                return Ok(Reply::Page(result));
             }
             Command::Pause => {
                 self.api("PUT", "/me/player/pause", None)?;
@@ -1361,6 +1473,54 @@ mod tests {
             assert_eq!(p.items[0].title, "Kıyı");
             assert!(!p.more);
         }
+    }
+    #[test]
+    fn removed_songs_stay_in_playlists_as_unavailable() {
+        let view = View::Playlist(Item {
+            uri: "list".into(),
+            ..Default::default()
+        });
+        let rows = |tail: &str| {
+            format!(
+                r#"{{"items":[{{"item":{SONG}}},{{"item":null}},{{"item":{{"type":"track","id":"gone","name":"","artists":[]}}}},
+                {{"is_local":true,"item":{{"type":"track","id":null,"name":"Kaset"}}}},{{"item":{{"type":"episode","id":"pod","name":"Bölüm"}}}},
+                {{"item":{{"type":"track","id":"old","name":"Eski","artists":[{{"name":"Ada"}}]{tail}}}}}],"next":null}}"#
+            )
+        };
+        let mut web = Web {
+            expires: Some(Instant::now() + Duration::from_secs(600)),
+            ..Default::default()
+        };
+        let read = |web: &mut Web| {
+            let Ok(Reply::Page(p)) =
+                web.handle(&Command::Browse(view.clone(), 0), &AtomicBool::new(false))
+            else {
+                panic!()
+            };
+            p.items
+                .into_iter()
+                .map(|t| (t.title, t.uri, t.unavailable))
+                .collect::<Vec<_>>()
+        };
+        let song = |title: &str, uri: &str, off| (title.to_owned(), uri.to_owned(), off);
+        let expected = |old| {
+            vec![
+                song("Kıyı", "spotify:track:123xyz", false),
+                song(REMOVED, "", true),
+                song(REMOVED, "spotify:track:gone", true),
+                song("Kaset", "", true),
+                song("Eski", "spotify:track:old", old),
+            ]
+        };
+        web.responses
+            .extend([(200, rows("")), (200, rows(r#","is_playable":false"#))]);
+        assert_eq!(read(&mut web), expected(true));
+        // A failed availability lookup leaves the list intact and is not repeated.
+        web.responses.extend([(200, rows("")), (400, "{}".into())]);
+        assert_eq!(read(&mut web), expected(false));
+        web.responses.push_back((200, rows("")));
+        assert_eq!(read(&mut web), expected(false));
+        assert!(web.responses.is_empty());
     }
     #[test]
     fn rejects_non_ids() {

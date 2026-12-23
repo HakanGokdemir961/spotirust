@@ -196,7 +196,7 @@ impl App {
             let _ = m.Pause();
             let _ = m.Close();
             self.player = None;
-            self.queue.change_track();
+            self.queue.change_track(None);
             self.next_poll = Instant::now()
         }
     }

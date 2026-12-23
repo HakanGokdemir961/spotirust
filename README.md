@@ -12,7 +12,7 @@ Sol menüdeki **+** ile yeni bir gizli Spotify listesi oluştur. Bir listeyi aç
 
 [Spotify Web API](https://developer.spotify.com/documentation/web-api) tam şarkı dosyaları sağlamaz. Spotify Premium indirmelerini [resmî uygulamada](https://support.spotify.com/us/article/listen-offline/) yönetebilirsin. Bir listenin **Spotify’da aç** bağlantısı seni o listeye götürür.
 
-**Ayarlar → Ana oynatıcı teması** ve **Mini oynatıcı teması** sekmelerinden Klasik, Yunuslar, Örümcek ve Winamp seçeneklerini bağımsız seçebilirsin. Ana pencere çizimleri video kullanmaz. Her sekmenin kendi renk seçenekleri vardır.
+**Ayarlar → Ana oynatıcı teması** ve **Mini oynatıcı teması** sekmelerinden Klasik, Yunuslar, Örümcek, Winamp ve Retrowave seçeneklerini bağımsız seçebilirsin. Ana pencere çizimleri video kullanmaz. Her sekmenin kendi renk seçenekleri vardır. Mini oynatıcının teması ve rengi ana pencereyi etkilemez.
 
 ## Arama
 
@@ -56,11 +56,13 @@ Sol menüdeki **+** ile yeni bir gizli Spotify listesi oluştur. Bir listeyi aç
 
 Arama sonuçlarında ve kitaplığında fare tekerleğiyle aşağı kaydırdıkça yeni sonuçlar listenin sonuna eklenir. Ses çubuğundaki noktayı sürükleyebilir veya çubuğun üzerinde fare tekerleğini kullanabilirsin. Soloist veya Spotify Connect etkinken Spotirust, Windows’ta kullanılabilen oynat/duraklat, durdur, önceki ve sonraki medya tuşlarını arka planda da dinler. Ses tuşları sistem sesini yönetir.
 
-Mini oynatıcıyı taşımak için ekranın düğme ve kaydırıcı olmayan bir yerinden tutup sürükle. Ana pencereye dönmek için Klasik ve Örümcek temalarında sağ alttaki genişletme tuşuna, Yunuslar temasında **DISP** tuşuna bas.
+Mini oynatıcıyı taşımak için ekranın düğme ve kaydırıcı olmayan bir yerinden tutup sürükle. Ana pencereye dönmek için oklu genişletme tuşuna bas.
 
 **Ayarlar → Mini oynatıcı teması → Örümcek** seçeneğinde piksel figürü gece şehrinin üzerinde sallanır. Şarkıyı duraklattığında animasyon da durur. Sağdaki ekolayzır müziğin frekanslarını gösterir.
 
 Mini oynatıcıdaki hoparlör simgeli çubuk sesi, hemen altındaki dama desenli çubuk şeffaflığı ayarlar. Alt çubuğu sağa sürükledikçe pencere %80’e kadar şeffaflaşır. Çubuğun üzerinde fare tekerleğini de kullanabilirsin. Şeffaflık ana pencereye uygulanmaz.
+
+**Ayarlar → Mini oynatıcı teması → Retrowave** seçeneğinde gün batımının önündeki neon zemin şarkıyla birlikte akar. Aynı tema ana pencerede de seçilebilir.
 
 **Ayarlar → Mini oynatıcı teması → Yunuslar** seçeneğiyle mini oynatıcıyı oto teybi görünümüne alabilirsin. Soldaki düğmenin halkasını tuttuğunda müzik duraklar. Saat yönünde çevirerek ileri, ters yönde çevirerek geri sarabilirsin. Tam tur 12 saniyedir. Halkayı bıraktığında müzik seçtiğin yerden devam eder. Önceden duraklatılmış bir parça duraklatılmış kalır. Merkeze tıklayarak oynatmayı duraklatabilir veya sürdürebilirsin. Plak efekti bilgisayarın varsayılan ses çıkışında üretilir.
 
@@ -68,7 +70,7 @@ Mini oynatıcıdaki hoparlör simgeli çubuk sesi, hemen altındaki dama desenli
 
 Çalma listesini doğrudan başlatmak için kapağındaki **▶** simgesine tıkla. Kartın geri kalanı listeyi açar. Liste başlığının yanındaki karıştır simgesi seçtiğin listeyi karışık çalar. Liste zaten çalıyorsa karıştırmayı açar veya kapatır.
 
-**Ctrl + M** ile mini radyoyu açabilirsin. Sol kadran oynatır veya duraklatır. **RDM** karıştırır, **RPT** tekrarı değiştirir. Ses düzeyini destekleyen cihazlarda kadranın altındaki çubuğu veya fare tekerleğini kullanabilirsin.
+**Ctrl + M** ile mini radyoyu açabilirsin. Sol kadran oynatır veya duraklatır. Klasik temada **RDM** karıştırır, **RPT** tekrarı değiştirir. Diğer temalarda bu tuşlar simge olarak gösterilir. Ses düzeyini destekleyen cihazlarda kadranın altındaki çubuğu veya fare tekerleğini kullanabilirsin.
 
 Mavi çubuklar bu bilgisayarda Soloist veya Spotify masaüstünün çaldığı sesin frekans dağılımını soldan sağa bastan tize gösterir. Mini oynatıcı açıkken Windows işlem bazlı ses yakalama özelliğiyle 30 bant ölçülür. Mikrofon kullanılmaz ve ses diske kaydedilmez. Ses başka bir cihazdaysa veya Windows ses verisini sunmuyorsa gösterge boş kalır.
 
@@ -173,9 +175,15 @@ Yerel medya oturumunu komut göndermeden sınamak için Spotify’da müzik aç�
 - Arayüz Win32, GDI ve GDI+ kullanır. Ağ ve yerel medya çağrılarını ayrı iş parçacıkları yürütür.
 - Son kapak bellekte yeniden kullanılır. Oynatıcı durumu normalde yerel modda 3, Web API modunda 8 saniyede bir güncellenir. Pencere simge durumundayken bu iki modun periyodik sorguları durur. Soloist modunda yerel WebSocket üzerinden olaylar ve bağlantı durumu takip edilir.
 - Yerel mod yalnızca Windows’un erişime açtığı Spotify masaüstü oturumunu arar. Web tarayıcısı oturumlarını denetlemez. Erişim reddedilirse Hesap ekranından Spotify Connect’i deneyebilirsin.
-- Listelerde müzik parçaları gösterilir. Podcast bölümleri, erişilemeyen öğeler ve Spotify kimliği olmayan yerel dosyalar atlanır. Liste düzenleme desteklenmez.
+- Listelerde müzik parçaları gösterilir. Spotify’dan kaldırılan veya bölgende açılmayan şarkılar ile Spotify kimliği olmayan yerel dosyalar çalma listesinde soluk ve **Kullanılamıyor** etiketiyle durur, çalınamaz. Podcast bölümleri atlanır. Liste düzenleme desteklenmez.
 
 Kişisel kullanıma yönelik bağımsız projedir. Spotify ile resmî bir bağlantısı yoktur.
+
+## Geliştiriciler
+
+- [HakanGokdemir961](https://github.com/HakanGokdemir961)
+- [ogurullah](https://github.com/ogurullah)
+- [ArdaKartal16](https://github.com/ArdaKartal16)
 
 Developed with OpenAI Codex
 

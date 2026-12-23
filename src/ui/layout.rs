@@ -1,8 +1,9 @@
 use super::*;
 mod discover;
-use crate::theme::{ON_ACCENT, ON_TEXT};
+use crate::theme::{mix, ON_ACCENT, ON_TEXT};
 pub(super) const SIDE: i32 = 264;
 pub(super) const X: i32 = SIDE + 24;
+const GLOW: i32 = 260;
 pub(super) fn clock(ms: u32) -> String {
     format!("{}:{:02}", ms / 60_000, ms / 1000 % 60)
 }
@@ -12,9 +13,37 @@ pub(super) fn search_rect(w: i32, view: &View) -> Rect {
     } else {
         0
     };
-    let right = w - if *view == View::Lists { 358 } else { 176 };
+    // Leave room for the buttons that some pages add on the right.
+    let right = w - match view {
+        View::Lists => 358,
+        View::Discover => 322,
+        View::Account => 294,
+        _ => 176,
+    };
     let width = (right - left).min(460);
     Rect(((w - width) / 2).clamp(left, right - width), 22, width, 44)
+}
+/// Background colour at height `y`: the accent glows softly from the top.
+pub(super) fn glow(c: &Canvas, y: i32) -> u32 {
+    let (bg, accent) = (c.theme.color(BG), c.theme.color(GREEN));
+    let p = (GLOW - y).clamp(0, GLOW) * 100 / GLOW;
+    mix(bg, mix(bg, accent, 17), p as u32)
+}
+/// Card colour on the brighter side of a gradient.
+fn tint(c: &Canvas, percent: u32) -> u32 {
+    mix(c.theme.color(PANEL), c.theme.color(GREEN), percent)
+}
+/// Rounds the corners of artwork drawn edge to edge inside a card.
+fn round_corners(c: &Canvas, Rect(x, y, w, h): Rect, r: i32) {
+    for i in 0..r {
+        let d = (r - i) as f32 - 0.5;
+        let cut = r - ((r * r) as f32 - d * d).sqrt().round() as i32;
+        for row in [y + i, y + h - 1 - i] {
+            for left in [x, x + w - cut] {
+                c.fill(Rect(left, row, cut, 1), glow(c, row));
+            }
+        }
+    }
 }
 fn go_search() -> Action {
     Action::Go(View::Search(String::new(), Kind::All))
@@ -62,6 +91,9 @@ impl App {
         if self.mini {
             self.radio(c, w, h);
         } else {
+            for y in (0..GLOW).step_by(2) {
+                c.fill(Rect(0, y, w, 2), glow(c, y));
+            }
             self.sidebar(c, h);
             radio::header(c, self.theme.2, w);
             let lists = self.connected && self.view == View::Lists;
@@ -423,7 +455,7 @@ impl App {
     fn recent_cards(&mut self, c: &mut Canvas, width: i32, h: i32, lists: &[Item]) {
         let rows = lists.len().div_ceil(2) as i32;
         let hero = (h - 254 - rows * 56).clamp(96, 218);
-        c.round(Rect(X, 87, width, hero), 14, PANEL);
+        c.gradient(Rect(X, 87, width, hero), 14, tint(c, 26), PANEL);
         let side = hero - 28;
         c.sleeve(
             X + 14,
@@ -550,7 +582,7 @@ impl App {
         }
         let y = 87;
         let hero = if h < 650 { 224 } else { 266 };
-        c.round(Rect(X, y, width, hero), 18, PANEL);
+        c.gradient(Rect(X, y, width, hero), 18, tint(c, 26), PANEL);
         let side = (hero - 52).min((width - 254) * 2 / 3);
         let bx = X + 26;
         let cy = y + hero / 2;
@@ -689,8 +721,12 @@ impl App {
                 let r = Rect(x, top + 45, slot, (h - top - 160).clamp(68, 108));
                 let hot = self.target(r, action);
                 c.round(r, 13, if hot { HOVER } else { PANEL });
-                c.icon(Rect(x + 13, r.1, 28, r.3), glyph, 21, color);
-                c.text(Rect(x + 51, r.1, slot - 56, r.3), title, 15, 600, INK);
+                let mid = r.1 + r.3 / 2;
+                let tile = Rect(x + 12, mid - 19, 38, 38);
+                let shade = mix(c.theme.color(color), c.theme.color(BG), 45);
+                c.gradient(tile, 10, color, shade);
+                c.icon(tile, glyph, 19, NAV);
+                c.text(Rect(x + 60, r.1, slot - 64, r.3), title, 15, 600, INK);
             }
         }
     }
@@ -939,14 +975,15 @@ impl App {
                     (MiniTheme::Dolphins, "Yunuslar"),
                     (MiniTheme::Spider, "Örümcek"),
                     (MiniTheme::Winamp, "Winamp"),
+                    (MiniTheme::Retro, "Retrowave"),
                 ]
                 .into_iter()
                 .enumerate()
                 {
                     let span = (width - 10) / 2;
                     let x = X + i as i32 % 2 * (span + 10);
-                    let y = 130 + i as i32 / 2 * 84;
-                    let r = Rect(x, y, span, 76);
+                    let y = 124 + i as i32 / 2 * 72;
+                    let r = Rect(x, y, span, 66);
                     let hot = self.target(
                         r,
                         if main {
@@ -958,23 +995,27 @@ impl App {
                     let selected = mode == if main { self.theme.2 } else { self.theme.1 };
                     c.round(r, 12, if selected { GREEN } else { LINE });
                     c.round(
-                        Rect(x + 2, y + 2, span - 4, 72),
+                        Rect(x + 2, y + 2, span - 4, 62),
                         10,
                         if hot { HOVER } else { PANEL },
                     );
-                    radio::theme_preview(c, x + 10, y + 10, mode, main);
+                    if !main {
+                        c.theme.0[3] = self.theme.0[3];
+                    }
+                    radio::theme_preview(c, x + 10, y + 5, mode, main);
+                    c.theme = self.theme.main();
                     c.text(
-                        Rect(x + 148, y, span - 152, 76),
+                        Rect(x + 148, y, span - 152, 66),
                         name,
                         16,
                         700,
                         if selected { GREEN } else { INK },
                     );
                 }
-                c.text(Rect(X, 304, 200, 34), "Renkler", 19, 700, INK);
+                c.text(Rect(X, 342, 200, 34), "Renkler", 19, 700, INK);
                 self.button(
                     c,
-                    Rect(w - 188, 304, 156, 34),
+                    Rect(w - 188, 342, 156, 34),
                     "Renkleri sıfırla",
                     false,
                     Action::ResetColors,
@@ -988,19 +1029,19 @@ impl App {
                         continue;
                     }
                     let x = X + (i % 3) as i32 * (span + 8);
-                    let r = Rect(x, 352, span, 70);
+                    let r = Rect(x, 382, span, 62);
                     let hot = self.target(r, Action::PickColor(i));
                     c.round(r, 11, if hot { HOVER } else { PANEL });
-                    c.circle(x + 29, 387, 18, DIM);
+                    c.circle(x + 29, 413, 18, DIM);
                     let color = if main {
                         self.theme.main().0[i]
                     } else {
                         self.theme.0[i]
                     };
-                    c.circle(x + 29, 387, 16, color);
-                    c.text(Rect(x + 60, 360, span - 65, 26), label, 16, 600, INK);
+                    c.circle(x + 29, 413, 16, color);
+                    c.text(Rect(x + 60, 387, span - 65, 26), label, 16, 600, INK);
                     c.text(
-                        Rect(x + 60, 387, span - 65, 22),
+                        Rect(x + 60, 413, span - 65, 22),
                         &format!("#{color:06X}"),
                         14,
                         500,
@@ -1622,7 +1663,7 @@ impl App {
         for (i, item) in rows.into_iter().enumerate() {
             let yy = y + i as i32 * 56;
             let r = Rect(X, yy, width, 54);
-            let hot = self.target(r, Action::Item(item.clone()));
+            let hot = !item.unavailable && self.target(r, Action::Item(item.clone()));
             if hot {
                 c.round(r, 9, HOVER)
             }
@@ -1690,7 +1731,9 @@ impl App {
                 );
                 continue;
             }
-            if hot || current {
+            let faded = mix(c.theme.color(DIM), c.theme.color(BG), 48);
+            let quiet = if item.unavailable { faded } else { DIM };
+            if hot || (current && !item.unavailable) {
                 c.icon(Rect(X, yy, 43, 54), "\u{e768}", 15, GREEN);
             } else {
                 c.center(
@@ -1698,14 +1741,21 @@ impl App {
                     &format!("{:02}", self.scroll + i + 1),
                     14,
                     400,
-                    DIM,
+                    quiet,
                 );
             }
             let extra = if tracks {
                 let r = Rect(X + 46, yy + 6, 42, 42);
                 if !c.artwork(r.0, r.1, r.2, self.track_covers.images.get(&item.art)) {
                     c.round(r, 5, PANEL);
-                    c.icon(r, "\u{e8d6}", 18, DIM);
+                    c.icon(
+                        r,
+                        "\u{e8d6}",
+                        18,
+                        if item.unavailable { faded } else { DIM },
+                    );
+                } else if item.unavailable {
+                    c.veil(r, BG, 70);
                 }
                 49
             } else {
@@ -1716,21 +1766,37 @@ impl App {
                 &item.title,
                 16,
                 600,
-                if current { GREEN } else { INK },
+                if item.unavailable {
+                    faded
+                } else if current {
+                    GREEN
+                } else {
+                    INK
+                },
             );
             c.text(
                 Rect(X + 50 + extra, yy + 27, width / 2 - 18 - extra, 22),
                 &item.artist,
                 14,
                 400,
-                DIM,
+                quiet,
             );
-            let can_queue = item.uri.starts_with("spotify:track:");
+            let track = item.uri.starts_with("spotify:track:");
+            let can_queue = track && !item.unavailable;
             let remove = match &self.view {
-                View::Playlist(list) if !history && can_queue => Some(list.uri.clone()),
+                View::Playlist(list) if !history && track => Some(list.uri.clone()),
                 _ => None,
             };
             let duration_x = if remove.is_some() { w - 209 } else { w - 98 };
+            if item.unavailable {
+                let badge = Rect(X + width / 2 + 48, yy + 15, 112, 24);
+                c.round(badge, 12, PANEL);
+                c.center(badge, "Kullanılamıyor", 12, 600, DIM);
+                if let Some(playlist) = remove {
+                    self.remove_button(c, Rect(w - 80, yy + 8, 38, 38), playlist, &item.uri);
+                }
+                continue;
+            }
             c.text(
                 Rect(
                     X + width / 2 + 52,
@@ -1754,27 +1820,7 @@ impl App {
                 self.enqueue_button(c, Rect(w - 142, yy + 8, 38, 38), &item);
             }
             if let Some(playlist) = remove {
-                let r = Rect(w - 80, yy + 8, 38, 38);
-                let pending = self
-                    .removing
-                    .as_ref()
-                    .is_some_and(|(id, uri)| *id == playlist && *uri == item.uri);
-                let hover = self.target(
-                    r,
-                    Action::Send(Command::RemoveTrack {
-                        playlist,
-                        uri: item.uri.clone(),
-                    }),
-                );
-                if hover {
-                    c.round(r, 9, 0x49262c);
-                }
-                c.icon(
-                    r,
-                    if pending { "\u{e712}" } else { "\u{e74d}" },
-                    16,
-                    if hover { 0xff9095 } else { DIM },
-                );
+                self.remove_button(c, Rect(w - 80, yy + 8, 38, 38), playlist, &item.uri);
             }
             if item.duration > 0 {
                 c.center(
@@ -1788,6 +1834,28 @@ impl App {
                 c.icon(Rect(duration_x, yy, 60, 54), "\u{e76c}", 14, DIM);
             }
         }
+    }
+    fn remove_button(&mut self, c: &mut Canvas, r: Rect, playlist: String, uri: &str) {
+        let pending = self
+            .removing
+            .as_ref()
+            .is_some_and(|(id, song)| *id == playlist && song == uri);
+        let hover = self.target(
+            r,
+            Action::Send(Command::RemoveTrack {
+                playlist,
+                uri: uri.into(),
+            }),
+        );
+        if hover {
+            c.round(r, 9, 0x49262c);
+        }
+        c.icon(
+            r,
+            if pending { "\u{e712}" } else { "\u{e74d}" },
+            16,
+            if hover { 0xff9095 } else { DIM },
+        );
     }
     fn enqueue_button(&mut self, c: &mut Canvas, r: Rect, item: &Item) {
         let hot = self.target(r, Action::Send(Command::Enqueue(item.uri.clone())));
@@ -1880,7 +1948,7 @@ impl App {
         let active = self.player.is_some();
         c.fill(Rect(0, y, w, h - y), NAV);
         c.fill(Rect(0, y, w, 1), LINE);
-        radio::trim(c, self.theme.2, w, y);
+        radio::trim(c, self.theme.2, w, y, p.progress(self.updated));
         c.sleeve(20, y + 21, 54, p.cover.as_ref());
         let cx = w / 2;
         let nw = cx - 235;
@@ -2035,7 +2103,7 @@ impl App {
         if duration != 0 {
             let hot = self.target(Rect(start, py - 9, span, 18), Action::Seek);
             let n = (span as i64 * pos as i64 / duration as i64) as i32;
-            c.round(Rect(start, py - 2, n, 4), 2, GREEN);
+            c.gradient(Rect(start, py - 2, n, 4), 2, tint(c, 55), GREEN);
             if hot {
                 c.circle(start + n, py, 5, GREEN)
             }
@@ -2093,5 +2161,22 @@ mod tests {
     fn formats_track_time() {
         assert_eq!(clock(0), "0:00");
         assert_eq!(clock(189999), "3:09");
+    }
+    #[test]
+    fn search_bar_never_covers_other_buttons() {
+        let list = Item::default();
+        for (view, left) in [
+            (View::Discover, 312),
+            (View::Lists, 348),
+            (View::Account, 284),
+            (View::Home, 164),
+            (View::Playlist(list), 164),
+        ] {
+            for w in 874..1500 {
+                let r = search_rect(w, &view);
+                assert!(r.0 >= X && r.2 >= 220, "{w}");
+                assert!(r.0 + r.2 + 8 <= w - left, "{w}");
+            }
+        }
     }
 }

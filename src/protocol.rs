@@ -247,6 +247,7 @@ fn song(json: &Json) -> Option<Player> {
             duration,
             artists,
             album_id,
+            unavailable: false,
         },
         position,
         playing,
@@ -258,6 +259,8 @@ fn song(json: &Json) -> Option<Player> {
 
 pub enum Update {
     Queued,
+    QueueRejected,
+    QueueUnavailable,
     Queue(Vec<Item>),
     Auth(bool, bool),
     Playback(Option<Box<Player>>, bool),
@@ -265,11 +268,36 @@ pub enum Update {
     Rejected,
     Ignore,
 }
+/// A result can arrive for a command that Soloist did not carry out.
+fn refused(data: &Json) -> bool {
+    ["success", "ok"]
+        .iter()
+        .any(|k| data.GetNamedBoolean(&(*k).into()) == Ok(false))
+        || !text(data, "error").is_empty()
+        || data.GetNamedObject(&"error".into()).is_ok()
+        || matches!(
+            text(data, "status").as_str(),
+            "error" | "failed" | "rejected"
+        )
+}
 pub fn parse(line: &HSTRING) -> Result<Update> {
     let data = Json::Parse(line)?;
     let active = || data.GetNamedBoolean(&"is_active".into()).unwrap_or(false);
     Ok(match text(&data, "type").as_str() {
-        "command_result" if text(&data, "command") == "add_to_queue" => Update::Queued,
+        kind @ ("command_result" | "error")
+            if matches!(
+                text(&data, "command").as_str(),
+                "add_to_queue" | "get_queue"
+            ) =>
+        {
+            let failed = kind == "error" || refused(&data);
+            match (text(&data, "command") == "add_to_queue", failed) {
+                (true, false) => Update::Queued,
+                (true, true) => Update::QueueRejected,
+                (false, true) => Update::QueueUnavailable,
+                (false, false) => Update::Ignore,
+            }
+        }
         "queue_changed" => {
             let upcoming = data.GetNamedArray(&"upcoming".into())?;
             let mut items = Vec::new();
@@ -346,6 +374,24 @@ mod tests {
         };
         assert_eq!(items[0].title, "Ada");
         assert_eq!(items[1].title, "Deniz");
+        let result = |extra: &str| {
+            parse(&format!(r#"{{"type":"command_result","command":"add_to_queue"{extra}}}"#).into())
+                .unwrap()
+        };
+        assert!(matches!(result(""), Update::Queued));
+        assert!(matches!(result(r#","success":true"#), Update::Queued));
+        for extra in [
+            r#","success":false"#,
+            r#","error":"no active playback""#,
+            r#","error":{"code":1}"#,
+            r#","status":"failed""#,
+        ] {
+            assert!(matches!(result(extra), Update::QueueRejected), "{extra}");
+        }
+        assert!(matches!(
+            parse(&r#"{"type":"error","command":"get_queue"}"#.into()),
+            Ok(Update::QueueUnavailable)
+        ));
     }
     #[test]
     fn playback_modes() {

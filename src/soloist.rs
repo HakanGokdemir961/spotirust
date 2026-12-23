@@ -46,6 +46,8 @@ pub enum Request {
 }
 pub enum Event {
     Queued,
+    QueueRejected,
+    QueueUnavailable,
     Queue(Vec<Item>),
     Mode(Mode),
     Saved(bool),
@@ -299,6 +301,12 @@ impl Session {
             match update {
                 Update::Queued => {
                     let _ = tx.send(Event::Queued);
+                }
+                Update::QueueRejected => {
+                    let _ = tx.send(Event::QueueRejected);
+                }
+                Update::QueueUnavailable => {
+                    let _ = tx.send(Event::QueueUnavailable);
                 }
                 Update::Queue(items) => {
                     let _ = tx.send(Event::Queue(items));

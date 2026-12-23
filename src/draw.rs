@@ -314,6 +314,64 @@ impl<'a> Canvas<'a> {
             }
         }
     }
+    /// Rounded rectangle that fades from `from` (left) to `to` (right).
+    pub fn gradient(&self, r: Rect, radius: i32, from: u32, to: u32) {
+        let (from, to) = (self.theme.color(from), self.theme.color(to));
+        let Rect(x, y, w, h) = self.scale.rect(r);
+        let d = (2 * self.scale.px(radius)).min(w).min(h);
+        if w <= 0 || h <= 0 || d <= 0 {
+            return;
+        }
+        if !self.antialias(from, |g, _| unsafe {
+            let mut brush = null_mut();
+            // One extra pixel on each side keeps the brush from wrapping.
+            let area = windows_sys::Win32::Graphics::GdiPlus::Rect {
+                X: x - 1,
+                Y: y - 1,
+                Width: w + 2,
+                Height: h + 2,
+            };
+            if GdipCreateLineBrushFromRectI(
+                &area,
+                0xff000000 | from,
+                0xff000000 | to,
+                LinearGradientModeHorizontal,
+                WrapModeTile,
+                &mut brush,
+            ) != 0
+            {
+                return false;
+            }
+            let mut path = null_mut();
+            let mut ok = false;
+            if GdipCreatePath(FillModeWinding, &mut path) == 0 {
+                for (left, top, angle) in [
+                    (x, y, 180.),
+                    (x + w - d, y, 270.),
+                    (x + w - d, y + h - d, 0.),
+                    (x, y + h - d, 90.),
+                ] {
+                    GdipAddPathArcI(path, left, top, d, d, angle, 90.);
+                }
+                GdipClosePathFigure(path);
+                ok = GdipFillPath(g, brush.cast(), path) == 0;
+                GdipDeletePath(path);
+            }
+            GdipDeleteBrush(brush.cast());
+            ok
+        }) {
+            self.round(r, radius, from);
+        }
+    }
+    /// Covers an area with a translucent colour, for example over a cover.
+    pub fn veil(&self, r: Rect, color: u32, percent: u32) {
+        let Rect(x, y, w, h) = self.scale.rect(r);
+        self.antialias(color, |g, brush| unsafe {
+            let argb = ((255 * percent / 100) << 24) | self.theme.color(color);
+            GdipSetSolidFillColor(brush.cast(), argb) == 0
+                && GdipFillRectangleI(g, brush, x, y, w, h) == 0
+        });
+    }
     pub fn circle(&self, x: i32, y: i32, r: i32, color: u32) {
         let (x, y, r) = (self.scale.px(x), self.scale.px(y), self.scale.px(r));
         unsafe {

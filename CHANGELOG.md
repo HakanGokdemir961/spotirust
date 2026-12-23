@@ -1,5 +1,29 @@
 # Sürüm notları
 
+## v0.7.0
+
+### Yeni tema: Retrowave
+
+- Ana pencere ve mini oynatıcı için gün batımı, neon ızgara ve pembe-camgöbeği renklerle **Retrowave** teması eklendi.
+
+### Ana ekran
+
+- Ana sayfaya çalan şarkıyı ve seçili temanın çizimini gösteren bir afiş eklendi. Arka plan ve kartlar temanın rengiyle yumuşak geçişler kullanıyor.
+- Yunuslar temasındaki yunuslar ve dalgalar yeniden çizildi.
+- Winamp temasında sol alttaki siyah kutu kaldırıldı.
+- Pencere daraltıldığında **Şimdi çalıyor** ve **Soloist** düğmeleri artık arama çubuğunun üstüne binmiyor.
+- Mini oynatıcının ekran rengi artık ana pencereye yansımıyor.
+
+### Mini oynatıcı
+
+- Yunuslar temasında RDM, RPT ve DISP yazılarının yerini karıştırma, tekrar ve genişletme simgeleri aldı.
+
+### Çalma listeleri ve sıra
+
+- Spotify’dan kaldırılan veya çalınamayan şarkılar listede soluk ve **Kullanılamıyor** etiketiyle gösteriliyor.
+- Soloist şarkıyı sıraya ekleyemediğinde artık “eklendi” denmiyor. Şarkı çalmıyorken veya yerel dosya çalarken neden eklenemediği açıklanıyor.
+- Sıra, eklemeden sonra ikinci kez okunuyor. Geçici bir hata veya sıradaki şarkıya geçiş görünen sırayı silmiyor. Yerel dosya çalarken Soloist’in sırası yerel sıranın yerini almıyor.
+
 ## v0.6.1
 
 ### Listeden şarkı başlatma düzeltmesi

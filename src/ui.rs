@@ -740,8 +740,14 @@ impl App {
         while let Ok(event) = self.solo.rx.try_recv() {
             dirty = true;
             match event {
+                Event::Queue(_) if self.offline.active() => continue,
                 Event::Queue(items) => self.queue.update(items),
                 Event::Queued => self.queued(),
+                Event::QueueRejected => {
+                    self.tell("Şarkı sıraya eklenemedi. Önce Spotirust’ta bir şarkı başlat.")
+                }
+                Event::QueueUnavailable if self.offline.active() => continue,
+                Event::QueueUnavailable => self.queue.failed(),
                 Event::Saved(v) => self.solo.saved = v,
                 Event::Notice(msg) => {
                     self.track_origin = None;
@@ -1011,7 +1017,8 @@ impl App {
                     if self.player.as_ref().map(|p| &p.item.uri)
                         != value.as_ref().map(|p| &p.item.uri)
                     {
-                        self.queue.change_track();
+                        self.queue
+                            .change_track(value.as_ref().map(|p| p.item.uri.as_str()));
                     }
                     if let Some(p) = &value {
                         self.observe_playlist(p);
@@ -1540,15 +1547,7 @@ impl App {
                     self.tell("Şarkı listeden kaldırılıyor…");
                 }
             }
-            Action::Send(Command::Enqueue(uri)) => {
-                if self.connected || self.solo.enabled() {
-                    if self.send(Command::Enqueue(uri)) {
-                        self.tell("Sıraya ekleniyor…");
-                    }
-                } else {
-                    self.tell("Sıraya eklemek için Spotify hesabını bağla.");
-                }
-            }
+            Action::Send(Command::Enqueue(uri)) => self.enqueue(uri),
             Action::SongLink(index) => {
                 if let Some(song) = self.player.as_ref().map(|p| p.item.clone()) {
                     self.song_link(&song, index, true);
@@ -3331,6 +3330,172 @@ mod tests {
             }
         }
     }
+    /// Set SPOTIRUST_GALLERY to a folder to keep every frame as raw BGRA.
+    #[test]
+    fn themes_stay_apart_and_removed_songs_are_passive() {
+        unsafe {
+            let (w, h) = (1044, 697);
+            let screen = GetDC(null_mut());
+            let dc = CreateCompatibleDC(screen);
+            let mut info = BITMAPINFO::default();
+            info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            info.bmiHeader.biWidth = w;
+            info.bmiHeader.biHeight = -h;
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            let mut bits = null_mut();
+            let bmp = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            assert!(!bmp.is_null());
+            let old = SelectObject(dc, bmp);
+            let mut token = 0;
+            let config = GdiplusStartupInput {
+                GdiplusVersion: 1,
+                ..Default::default()
+            };
+            assert_eq!(GdiplusStartup(&mut token, &config, null_mut()), 0);
+            let mut res = Resources::default();
+            let mut app = App::new(null_mut(), null_mut());
+            let song = |i: usize, title: &str, artist: &str| Item {
+                title: title.into(),
+                artist: artist.into(),
+                artists: vec![(format!("a{i}"), artist.into())],
+                album: "Mavi Saatler".into(),
+                uri: format!("spotify:track:{i}"),
+                duration: 201000 + 7000 * i as u32,
+                ..Default::default()
+            };
+            app.connected = true;
+            let (web, _requests) = mpsc::sync_channel(64);
+            app.web = web;
+            app.history = vec![
+                song(0, "Gece Yolculuğu", "Mavi Frekans"),
+                song(1, "Kıyı", "Ada"),
+                song(2, "Neon Yağmur", "Lale Deniz"),
+                song(3, "Son Vapur", "Emre Atlas"),
+            ];
+            app.player = Some(Player {
+                item: app.history[0].clone(),
+                position: 78000,
+                volume: Some(65),
+                device: "Spotirust".into(),
+                shuffle: true,
+                ..Default::default()
+            });
+            let mut frame = |app: &mut App, name: &str, w: i32, h: i32| {
+                Canvas::paint(dc, w, h, &mut res, |c| app.layout(c, w, h));
+                GdiFlush();
+                let data = std::slice::from_raw_parts(bits.cast::<u8>(), 1044 * 697 * 4);
+                if let Some(dir) = std::env::var_os("SPOTIRUST_GALLERY") {
+                    let file = format!("{name}-{w}x{h}.bgra");
+                    std::fs::write(std::path::Path::new(&dir).join(file), data).unwrap();
+                }
+                data.chunks_exact(1044 * 4)
+                    .take(h as usize)
+                    .flat_map(|row| row[..w as usize * 4].iter().copied())
+                    .collect::<Vec<_>>()
+            };
+            let all = [
+                MiniTheme::Classic,
+                MiniTheme::Dolphins,
+                MiniTheme::Spider,
+                MiniTheme::Winamp,
+                MiniTheme::Retro,
+            ];
+            // The mini player's theme and light colour never reach the main window.
+            for main in all {
+                app.theme = Theme::default();
+                app.act(Action::MainTheme(main));
+                for view in [View::Discover, View::Home, View::Liked] {
+                    app.view = view.clone();
+                    let name = format!("{main:?}-{view:?}");
+                    app.theme = Theme(Theme::default().0, MiniTheme::Classic, main);
+                    let before = frame(&mut app, &name, w, h);
+                    frame(&mut app, &name, 874, 590);
+                    for mini in all {
+                        app.act(Action::MiniTheme(mini));
+                        app.theme.0[3] = 0xff7733;
+                        assert!(before == frame(&mut app, "last", w, h), "{main:?} {mini:?}");
+                    }
+                }
+            }
+            app.theme = Theme::default();
+            app.view = View::Settings;
+            for (tab, name) in [
+                (SettingsTab::MainThemes, "settings-main"),
+                (SettingsTab::MiniThemes, "settings-mini"),
+            ] {
+                app.act(Action::SettingsTab(tab));
+                frame(&mut app, name, 874, 590);
+            }
+            app.click((355, 300));
+            assert_eq!(app.theme.1, MiniTheme::Retro);
+
+            // A removed song stays visible but offers neither play nor queue.
+            app.navigate(View::Lists, 0);
+            app.view = View::Playlist(Item {
+                title: "Gece Sürüşü".into(),
+                artist: "Arda".into(),
+                uri: "list".into(),
+                ..Default::default()
+            });
+            app.items = app.history.clone();
+            app.items[1].unavailable = true;
+            app.items.push(Item {
+                title: "Spotify’dan kaldırılmış şarkı".into(),
+                unavailable: true,
+                ..Default::default()
+            });
+            for main in all {
+                app.theme.2 = main;
+                frame(&mut app, &format!("{main:?}-Playlist"), w, h);
+            }
+            assert!(matches!(app.hit((400, 220)), Some((_, Action::Item(_)))));
+            assert!(app.hit((400, 276)).is_none());
+            assert!(app.hit((400, 444)).is_none());
+            let queued: Vec<_> = app
+                .targets
+                .iter()
+                .filter_map(|(_, a)| match a {
+                    Action::Send(Command::Enqueue(uri)) => Some(uri.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                queued,
+                ["spotify:track:0", "spotify:track:2", "spotify:track:3"]
+            );
+            assert!(app.targets.iter().any(|(_, a)| matches!(a,
+                Action::Send(Command::RemoveTrack { uri, .. }) if uri == "spotify:track:1")));
+
+            app.mini = true;
+            app.meter.levels = std::array::from_fn(|i| 0.45 + 0.3 * (i as f32 * 0.7).sin());
+            app.queue.update(vec![app.history[1].clone()]);
+            app.theme = Theme::default();
+            for mini in all {
+                app.theme.1 = mini;
+                app.player.as_mut().unwrap().playing = true;
+                app.updated = Instant::now();
+                frame(&mut app, &format!("mini-{mini:?}"), 600, 162);
+            }
+            assert!(matches!(
+                app.hit((285, 131)),
+                Some((_, Action::Send(Command::Toggle)))
+            ));
+            assert!(matches!(app.hit((320, 93)), Some((_, Action::Seek))));
+            assert!(matches!(app.hit((485, 123)), Some((_, Action::Volume))));
+            assert!(matches!(
+                app.hit((485, 142)),
+                Some((_, Action::Transparency))
+            ));
+            assert!(matches!(app.hit((566, 131)), Some((_, Action::Mini))));
+            res.prune_images();
+            GdiplusShutdown(token);
+            SelectObject(dc, old);
+            DeleteObject(bmp);
+            DeleteDC(dc);
+            ReleaseDC(null_mut(), screen);
+        }
+    }
     #[test]
     fn render_and_navigate_offscreen() {
         unsafe {
@@ -3397,10 +3562,10 @@ mod tests {
             }
             app.theme.0 = [1, 2, 3, 4];
             for i in 0..3 {
-                app.click((310 + 185 * i, 380));
+                app.click((310 + 185 * i, 412));
                 assert_eq!(app.picker.take(), Some(i as usize));
             }
-            app.click((740, 320));
+            app.click((740, 357));
             assert_eq!(app.theme.0, [BG, GREEN, INK, 4]);
             app.click((745, 96));
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
@@ -3413,9 +3578,9 @@ mod tests {
             app.click((355, 240));
             assert_eq!(app.theme.1, MiniTheme::Spider);
             assert_eq!(app.theme.2, MiniTheme::Winamp);
-            app.click((315, 386));
+            app.click((315, 412));
             assert_eq!(app.picker.take(), Some(3));
-            app.click((740, 320));
+            app.click((740, 357));
             assert_eq!(app.theme.0, Theme::default().0);
             app.apply_theme(Theme::default());
             Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
@@ -3701,12 +3866,16 @@ mod tests {
                 .images
                 .insert("portrait".into(), Arc::from(cover));
             Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
-            assert_eq!(GetPixel(dc, 314, 163), rgb(0xff0000));
+            assert!(matches!(
+                app.hit((400, 130)),
+                Some((_, Action::Go(View::Home)))
+            ));
+            assert_eq!(GetPixel(dc, 314, 283), rgb(0xff0000));
             assert!(
-                matches!(app.hit((314,163)),Some((_,Action::Item(a))) if a.uri=="spotify:artist:Ada"&&a.art=="portrait")
+                matches!(app.hit((314,283)),Some((_,Action::Item(a))) if a.uri=="spotify:artist:Ada"&&a.art=="portrait")
             );
             assert!(
-                matches!(app.hit((345,341)),Some((_,Action::Item(t))) if t.uri=="spotify:track:0")
+                matches!(app.hit((345,461)),Some((_,Action::Item(t))) if t.uri=="spotify:track:0")
             );
             if let Some(path) = std::env::var_os("SPOTIRUST_DISCOVER_BGRA") {
                 GdiFlush();

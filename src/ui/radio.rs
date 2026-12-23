@@ -1,10 +1,12 @@
 mod display;
+mod retro;
+mod sea;
 mod spider;
 mod winamp;
 use super::layout::clock;
 use super::*;
 pub(super) const ICE: u32 = 0xb9faff;
-use crate::theme::BLUE;
+use crate::theme::{mix, BLUE};
 pub(super) const FAINT: u32 = 0x5294ad;
 pub(super) const AMBER: u32 = 0xffb44c;
 
@@ -21,15 +23,15 @@ pub(super) fn theme_preview(c: &mut Canvas, x: i32, y: i32, mode: MiniTheme, mai
         }
         MiniTheme::Dolphins => {
             if main {
-                sea(c, x + 4, y + 36, 120)
-            } else {
-                c.dolphins(Rect(x + 4, y + 7, 120, 30), 500);
+                return sea::preview(c, x, y);
             }
+            c.dolphins(Rect(x + 4, y + 7, 120, 30), 500);
             for i in 0..6 {
                 c.fill(Rect(x + 8 + i * 19, y + 43, 15, 4), BLUE);
             }
         }
         MiniTheme::Winamp => winamp::preview(c, x, y),
+        MiniTheme::Retro => retro::preview(c, x, y),
         MiniTheme::Spider => {
             c.fill(Rect(x + 4, y + 3, 120, 50), 0x1b2131);
             for dx in [6, 119] {
@@ -43,6 +45,69 @@ pub(super) fn theme_preview(c: &mut Canvas, x: i32, y: i32, mode: MiniTheme, mai
             {
                 c.fill(Rect(x + 11 + 9 * i as i32, y + 53 - h, 8, h), 0x090e1a);
                 c.fill(Rect(x + 13 + 9 * i as i32, y + 55 - h, 2, 2), ICE);
+            }
+        }
+    }
+}
+
+/// Theme artwork inside the banner of the home page.
+pub(super) fn emblem(c: &Canvas, theme: MiniTheme, r: Rect, pos: u32) {
+    let Rect(x, y, w, h) = r;
+    match theme {
+        MiniTheme::Classic | MiniTheme::Winamp => {
+            let (step, bar) = if theme == MiniTheme::Winamp {
+                (8, 6)
+            } else {
+                (11, 7)
+            };
+            let n = (w * 42 / 100 / step).min(30);
+            let t = (pos / 200) as f32 * 0.35;
+            for i in 0..n {
+                let a = i as f32;
+                let wave = 0.5 + 0.28 * (a * 0.55 + t).sin() + 0.2 * (a * 1.31 - t * 0.7).sin();
+                let height = ((h - 34) as f32 * wave.clamp(0.08, 1.)) as i32;
+                let left = x + w - 20 - (n - i) * step;
+                // Bars fade in from the text side.
+                let color = mix(c.theme.color(PANEL), c.theme.color(GREEN), {
+                    12 + (62 * i / n.max(1)) as u32
+                });
+                if theme == MiniTheme::Winamp {
+                    for k in (0..height).step_by(5) {
+                        c.fill(Rect(left, y + h - 20 - k, bar, 3), color);
+                    }
+                } else {
+                    c.round(Rect(left, y + h - 17 - height, bar, height), 3, color);
+                }
+            }
+        }
+        MiniTheme::Dolphins => sea::scene(c, r, pos),
+        MiniTheme::Spider => {
+            for i in 0..w / 18 + 1 {
+                // Low roofs under the text, taller ones towards the figure.
+                let height = 8 + (i * 29 + 11) % (10 + 24 * i * 18 / w);
+                let left = x + i * 18;
+                let width = 17.min(x + w - left);
+                c.fill(Rect(left, y + h - height, width, height), 0x0c1222);
+                for k in 0..height / 9 {
+                    if (i * 5 + k * 3) % 4 == 0 && width > 12 {
+                        c.fill(Rect(left + 5, y + h - height + 4 + k * 8, 3, 4), 0xffbe75);
+                    }
+                }
+            }
+            let t = (pos % 3600) as f32 * std::f32::consts::TAU / 3600.;
+            let (angle, cx) = (t.sin() * 0.2, x + w - 84);
+            let top = 24;
+            let end = cx + (angle * top as f32) as i32;
+            for i in 0..top {
+                c.fill(Rect(cx + (end - cx) * i / top, y + i, 2, 1), 0xd9e7f5);
+            }
+            spider::sprite(c, end, y + top, angle, 2);
+        }
+        MiniTheme::Retro => {
+            retro::scene(c, r, x + w - 130, pos);
+            // Shade the side that carries the text.
+            for i in 0..12 {
+                c.veil(Rect(x, y, w * (12 - i) / 16, h), 0x0d0721, 12);
             }
         }
     }
@@ -94,6 +159,7 @@ impl App {
         match self.theme.1 {
             MiniTheme::Winamp => return self.winamp(c, &p, pos, toggle),
             MiniTheme::Spider => return self.spider_radio(c, &p, pos, toggle),
+            MiniTheme::Retro => return self.retro_radio(c, &p, pos, toggle),
             MiniTheme::Dolphins => {
                 return self.dolphin_radio(c, &p, self.jog.preview(&p, pos), toggle)
             }
@@ -360,29 +426,27 @@ impl App {
             "READY"
         };
         display::time(c, pos);
-        for (x, label, on) in [
-            (189, status, true),
-            (236, "RDM", p.shuffle),
-            (
-                271,
-                if p.repeat == Repeat::Track {
-                    "RPT1"
-                } else {
-                    "RPT"
-                },
-                p.repeat != Repeat::Off,
-            ),
+        let repeat = if p.repeat == Repeat::Track {
+            "\u{e8ed}"
+        } else {
+            "\u{e8ee}"
+        };
+        c.fill(Rect(189, 17, 41, 15), BLUE);
+        display::line(
+            c,
+            Rect(210 - status.len() as i32 * 3, 21, 41, 7),
+            status,
+            1,
+            0,
+            0x03121e,
+        );
+        for (x, icon, on) in [
+            (236, "\u{e8b1}", p.shuffle),
+            (271, repeat, p.repeat != Repeat::Off),
         ] {
-            let w = if x == 189 { 41 } else { 31 };
-            c.fill(Rect(x, 17, w, 15), if on { BLUE } else { 0x0b3049 });
-            display::line(
-                c,
-                Rect(x + (w - label.len() as i32 * 6) / 2 + 1, 21, w, 7),
-                label,
-                1,
-                0,
-                if on { 0x03121e } else { FAINT },
-            );
+            let r = Rect(x, 17, 31, 15);
+            c.fill(r, if on { BLUE } else { 0x0b3049 });
+            c.icon(r, icon, 11, if on { 0x03121e } else { FAINT });
         }
         display::line(
             c,
@@ -491,13 +555,13 @@ impl App {
         }
         let added = self.added();
         for (i, (label, on, action)) in [
-            ("RDM", p.shuffle, Action::Send(Command::Shuffle(!p.shuffle))),
             (
-                if p.repeat == Repeat::Track {
-                    "RPT 1"
-                } else {
-                    "RPT"
-                },
+                "\u{e8b1}",
+                p.shuffle,
+                Action::Send(Command::Shuffle(!p.shuffle)),
+            ),
+            (
+                repeat,
                 p.repeat != Repeat::Off,
                 Action::Send(Command::Repeat(p.repeat.next())),
             ),
@@ -512,7 +576,7 @@ impl App {
                 added,
                 Action::AddTrack,
             ),
-            ("DISP", false, Action::Mini),
+            ("\u{e740}", false, Action::Mini),
         ]
         .into_iter()
         .enumerate()
@@ -535,7 +599,12 @@ impl App {
                 0xa8b8c7,
             );
             c.fill(Rect(r.0 + 30, r.1 + 8, 1, 15), 0x080c12);
-            c.center(Rect(r.0 + 32, r.1, 70, 30), label, 12, 800, color);
+            let face = Rect(r.0 + 32, r.1, 70, 28);
+            if label.is_ascii() {
+                c.center(face, label, 12, 800, color);
+            } else {
+                c.icon(face, label, 16, color);
+            }
             c.fill(Rect(r.0 + 42, r.1 + 26, 48, 2), color);
         }
     }
@@ -565,43 +634,10 @@ pub(super) fn key(c: &Canvas, Rect(x, y, w, h): Rect, hot: bool) {
         74,
     );
 }
-fn sea(c: &Canvas, x: i32, y: i32, width: i32) {
-    for (i, line) in [
-        "     ##          ",
-        "     ###         ",
-        "   #########     ",
-        "  ###########    ",
-        " ###    #### ##  ",
-        " ##     ##   ### ",
-        " #              ",
-        "###             ",
-    ]
-    .iter()
-    .enumerate()
-    {
-        for (j, b) in line.bytes().enumerate() {
-            if b == b'#' {
-                c.fill(
-                    Rect(
-                        x + width / 2 - 24 + j as i32 * 3,
-                        y - 30 + i as i32 * 3,
-                        3,
-                        3,
-                    ),
-                    ICE,
-                )
-            }
-        }
-    }
-    for i in (0..width).step_by(2) {
-        let wave = ((i as f32 * 0.14).sin() * 3.) as i32;
-        c.fill(Rect(x + i, y + wave - 3, 2, 8 - wave), 0x105587);
-        c.fill(Rect(x + i, y + wave - 4, 2, 2), BLUE);
-    }
-}
 pub(super) fn header(c: &mut Canvas, theme: MiniTheme, w: i32) {
     match theme {
         MiniTheme::Classic => (),
+        MiniTheme::Retro => retro::header(c, w),
         MiniTheme::Winamp => {
             for i in 0..4 {
                 c.fill(
@@ -609,7 +645,7 @@ pub(super) fn header(c: &mut Canvas, theme: MiniTheme, w: i32) {
                     if i < 2 { 0xffdf86 } else { 0x9d7437 },
                 )
             }
-            c.fill(Rect(w / 2 - 66, 0, 132, 17), BG);
+            c.fill(Rect(w / 2 - 66, 0, 132, 17), super::layout::glow(c, 8));
             c.center(
                 Rect(w / 2 - 66, 0, 132, 17),
                 "S P O T I R U S T",
@@ -636,15 +672,14 @@ pub(super) fn header(c: &mut Canvas, theme: MiniTheme, w: i32) {
         }
     }
 }
-pub(super) fn trim(c: &Canvas, theme: MiniTheme, w: i32, y: i32) {
+pub(super) fn trim(c: &Canvas, theme: MiniTheme, w: i32, y: i32, pos: u32) {
     match theme {
         MiniTheme::Classic => (),
         MiniTheme::Dolphins => {
             c.fill(Rect(0, y, w, 2), 0x105587);
-            for x in [w / 2 - 208, w / 2 + 98] {
-                sea(c, x, y + 5, 110)
-            }
+            sea::floor(c, w, y, pos);
         }
+        MiniTheme::Retro => retro::floor(c, w, y, pos),
         MiniTheme::Spider => {
             for i in 0..w / 16 {
                 let h = 3 + i * 7 % 11;
@@ -669,7 +704,6 @@ pub(super) fn trim(c: &Canvas, theme: MiniTheme, w: i32, y: i32) {
             for i in 0..w / 8 {
                 c.fill(Rect(i * 8, y + 94, 6, 2), 0x62637e)
             }
-            c.fill(Rect(12, y + 12, w / 2 - 237, 73), 0x070e0b);
         }
     }
 }

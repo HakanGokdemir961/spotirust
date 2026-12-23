@@ -10,6 +10,7 @@ pub enum MiniTheme {
     Dolphins,
     Spider,
     Winamp,
+    Retro,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme(pub [u32; 4], pub MiniTheme, pub MiniTheme);
@@ -24,7 +25,7 @@ impl Default for Theme {
     }
 }
 
-fn mix(a: u32, b: u32, p: u32) -> u32 {
+pub fn mix(a: u32, b: u32, p: u32) -> u32 {
     let channel = |s: u32| ((((a >> s) & 255) * (100 - p) + ((b >> s) & 255) * p) / 100) << s;
     channel(16) | channel(8) | channel(0)
 }
@@ -58,17 +59,22 @@ impl Theme {
             Some("spider") => Some(MiniTheme::Spider),
             Some("dolphins") => Some(MiniTheme::Dolphins),
             Some("winamp") => Some(MiniTheme::Winamp),
+            Some("retrowave") => Some(MiniTheme::Retro),
             _ => None,
         };
         let t = Self(colors, parse(parts.next())?, parse(parts.next())?);
         parts.next().is_none().then_some(t)
     }
+    /// Palette of the main window. The fourth colour belongs to the mini
+    /// player's display, so the main window always uses its default.
     pub fn main(mut self) -> Self {
+        self.0[3] = BLUE;
         let palette = match self.2 {
             MiniTheme::Classic => return self,
             MiniTheme::Dolphins => [0x05182e, 0x42e3ff, 0xe2fbff],
             MiniTheme::Spider => [0x191f31, 0xff5266, 0xf0f5ff],
             MiniTheme::Winamp => [0x26263f, 0xacff43, 0xf7efd9],
+            MiniTheme::Retro => [0x170d2e, 0xff5cb4, 0xfbeeff],
         };
         for (i, v) in palette.into_iter().enumerate() {
             if self.0[i] == Self::default().0[i] {
@@ -99,6 +105,7 @@ impl Theme {
                 MiniTheme::Dolphins => " dolphins",
                 MiniTheme::Spider => " spider",
                 MiniTheme::Winamp => " winamp",
+                MiniTheme::Retro => " retrowave",
             });
         }
         fs::write(path, data)
@@ -148,6 +155,10 @@ fn four_independent_colors() {
             .unwrap()
             .1,
         MiniTheme::Dolphins
+    );
+    assert_eq!(
+        Theme::parse("000001 334455 AABBCC FF0088 retrowave winamp"),
+        Some(Theme(t.0, MiniTheme::Retro, MiniTheme::Winamp))
     );
     assert_eq!([BG, GREEN, INK, BLUE].map(|c| t.color(c)), t.0);
     assert_ne!(t.color(0x0b3049), 0x0b3049);
