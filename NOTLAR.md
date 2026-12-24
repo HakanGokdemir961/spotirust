@@ -1,0 +1,135 @@
+# Notlar
+
+Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGENTS.md` içinde yazar.
+
+## Yapılacaklar
+
+## Fikirler
+
+24 Aralık 2026'da eklendi. Geliştirme, Arda'nın başlatacağı agent ile yapılacak. Önce aşağıdaki "Geliştirici agent için" bölümünü oku.
+
+### Dinleme
+
+- [ ] Spotirust'tan Jam başlatma ve Jam'e davet etme.
+
+### Arama
+
+- [x] Arama alanına yazarken Enter'a basmadan öneriler çıksın.
+
+### Şarkı sözleri
+
+- [ ] Ana oynatıcıda şarkı sözleri olsun.
+
+### Çalma listeleri
+
+- [x] Çalma listelerinin altında şarkı önerileri olsun.
+
+### Temalar ve ayarlar
+
+- [x] Oynatıcı temalarını eşleştirme tuşu. Ayarlar'da Sistem tuşunun yanına konacak.
+- [x] Yunuslar temasında, mini oynatıcıdaki şarkı ekleme (artı) simgesi çirkin duruyor, iyileştirilsin.
+
+### Güncelleme
+
+- [x] Güncelleme kurulduktan hemen sonra uygulama kendini kapatıp yeniden açsın. Kullanıcı tekrar açmakla uğraşmasın.
+
+- [ ] Güncelleme bitince uygulama kendini kapatıp yeniden açsın. Arda 24 Aralık 2026'da 0.7.1'den 0.7.2'ye geçerken uygulamanın kendiliğinden açılmadığını, elle kapatıp açtığını bildirdi.
+  - Bu geçişte bekleniyordu: güncellemeyi 0.7.1'in eski güncelleyicisi yaptı, yeniden açma kodu 0.7.2 ile geldi.
+  - 0.7.2'den sonraki ilk güncellemede doğrulanmalı. Yazılabilir bir klasörde açılıştaki akış denendi ve çalıştı. **Güncelle** düğmesi ve Arda'nın kullandığı `C:\` gibi izin isteyen konum gerçek güncellemeyle denenmedi.
+
+### Pasif
+
+Şimdilik geliştirilmeyecek, kenarda duruyor.
+
+- Mini oynatıcıda anlık şarkı sözleri çıksın.
+
+## Hatalar
+
+- [x] Arama sonuçlarında ve tüm listelerde aşağı kaydırma çok kötü, hiç akışkan değil. Düzeltilmeli.
+
+## Kararlar
+
+## Geliştirici agent için
+
+24 Aralık 2026'da v0.7.1 kodu okunarak yazıldı. Kod çalıştırılmadı, ölçüm yapılmadı.
+**[Kod]** kodda görüldü, **[Kaynak]** bağlantıdaki sayfada yazıyor, **[Tahmin]** doğrulanmadı.
+Satır numaraları kayabilir, fonksiyon adıyla ara. Genel kurallar `AGENTS.md` içinde.
+
+### Arda'nın cevapları (24 Aralık 2026)
+
+1. Jam: Hem Spotirust hem normal Spotify kullananlarla çalışsın. Spotify'ın kendisiyle olmuyorsa Spotirust kullanıcıları kendi arasında başlatabilsin. Ayrı bir iş olarak planlanıyor.
+2. Tema tuşu: Ayarlar'ın sağ üstüne. Basınca ana tema ile mini oynatıcı teması aynı olur, başka bir şey değişmez.
+3. Güncelleme: Uygulama yeni açılıyorsa güncelleme hemen iner, uygulama kapanıp yeni sürümle açılır. O sırada müzik çalıyorsa sol üstteki ayarlar simgesinde sarı ünlem, Sistem düğmesinin içinde sağda sarı nokta çıkar. Kullanıcı Güncelle'ye basınca güncellenip yeniden açılır.
+   Uygulama açık ama müzik çalmıyorken gelen güncelleme sorulmadı. Yorum: o zaman da sarı işaret çıkar.
+4. Öncelik: Fark etmez, en kritik olandan başlanır.
+5. Şarkı sözleri: Şimdilik bekliyor, geliştirme.
+6. Liste önerileri: Mümkünse aynı tür ve benzer sanatçılardan. Mümkün değilse fikir bekleyebilir.
+
+### Kaydırma (hata)
+
+- [Kod] `ui.rs` `WM_MOUSEWHEEL` tekerleğin miktarını atıp yalnızca yönünü (`signum`) kullanıyor. Her olay listeyi 2 satır (112 piksel) zıplatıyor, ızgarada 1 satır. `scroll` piksel değil satır indeksi, ara kare yok.
+- [Kod] Touchpad gibi küçük adımlı olay gönderen aygıtlarda her küçük olay da tam zıplama sayılır.
+- [Kod] Her olay tüm pencereyi yeniden çiziyor. `Canvas::paint` her seferinde yeni bitmap açıyor, `draw_image` kapakları her karede orijinal boyuttan bicubic ile küçültüyor. `image_url` ise en büyük kapağı seçiyor.
+- [Kod] Sayfa boyu 10 (`LIMIT`) ve yeni sayfa ancak listenin sonuna gelince isteniyor. Cevaplar 200 ms'lik zamanlayıcıda işleniyor, yani en az bir bekleme hissedilir.
+- [Kod] `rows` içinde 64'ten fazla kapak istenmişse `track_covers` tümüyle sıfırlanıyor, kapaklar yeniden iniyor.
+- [Tahmin] Asıl neden satır satır zıplama, ikinci neden kapakların her karede ölçeklenmesi. Önce çizim süresini ölç.
+- [Tahmin] Çözüm yönü: piksel tabanlı konum, tekerlek miktarını biriktirme, kısa animasyon, küçültülmüş kapak önbelleği, sayfayı sona gelmeden isteme.
+- Dikkat: `scroll`, `scroll_pending`, `capacity` ve `columns` birlikte çalışıyor. Sol kitaplık (`scroll_shelf`) ve sıra paneli ayrı kaydırılıyor. Kısmi satırlar başlığın ve alt çubuğun üstüne taşmamalı, tıklama alanları da kırpılmalı. `continuous_scroll_appends_and_keeps_position` testi var.
+- [Kaynak] Aramada `limit` üst sınırı 10, büyütme: [Şubat 2026 değişiklikleri](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide).
+
+### Yazarken arama önerileri
+
+- [Kod] Arama `App::search` içinde, Enter ile (`Action::Submit`) başlıyor. Metin değişimi `ui.rs` `WM_COMMAND` / `EN_CHANGE` olayına geliyor, şu an yalnızca yinele durumunu sıfırlıyor.
+- [Kod] Tuzak: sorgu `View::Search(q, kind)` içinde. Görünüm değişince `sync_edit` kutuya metni yeniden yazıp tümünü seçiyor. Her harfte `navigate` çağrılırsa kullanıcının yazdığı silinir. `SetWindowTextW` de yeniden `EN_CHANGE` üretebilir.
+- [Kod] Aynı kutu Client ID, Soloist anahtarı ve liste adı için de kullanılıyor. Öneri yalnızca `View::Search` iken çalışmalı, anahtar asla aramaya gitmemeli.
+- [Kod] Hesap bağlı değilken `search` Spotify'ı açıyor, yapıştırılan bağlantı da hemen çalıyor. Bunlar yalnızca Enter ile olmalı.
+- [Kod] Web istekleri tek iş parçacığında ve 8'lik sırada, 429 gelince tüm istekler bekliyor. Yazma durunca (yaklaşık 300 ms) tek istek at, eski cevapları ele.
+
+### Güncellemeden sonra yeniden açılma
+
+- [Kod] `ui/system.rs`: `Event::Installed` şu an yalnızca "Uygulamayı yeniden aç" diyor. Yeniden başlatma buraya bağlanır.
+- [Kod] Sürüm yalnızca açılışta bir kez kontrol ediliyor. Otomatik güncelleme varsayılan olarak kapalı.
+- [Kod] Soloist, uygulamaya bağlı bir Job içinde çalışıyor. Uygulama kapanınca Soloist de kapanır ve çalan müzik kesilir.
+- Korumalı klasörde güncellemeyi yükseltilmiş ayrı bir süreç (`--update`) yapıyor. Yeni uygulamayı o süreç değil, normal yetkili uygulama başlatmalı. Yoksa uygulama yönetici olarak çalışır.
+- [Tahmin] Eski süreç tam kapanmadan yenisi başlarsa Soloist veri klasörü çakışabilir ve `.old` dosyası silinemeyebilir. Exe yolunu güncellemeden önce sakla.
+- Başarısız veya reddedilen güncellemede yeniden başlatma. Yeniden açılma döngüsü olmadığını sına.
+
+### Tema eşleştirme tuşu
+
+- [Kod] Sekmeler `ui/layout.rs` `settings` içinde. `Theme` yapısında `.1` mini, `.2` ana tema. Değişiklik `apply_theme` ile yapılıyor.
+- [Kod] En dar pencerede (890) Sistem sekmesinin sağında yaklaşık 58 piksel kalıyor. Yazılı düğme sığmaz, simge veya daha dar sekmeler gerekir.
+- [Kod] Renkler ortak değil: ilk üç renk ana pencerenin, dördüncü mini ekranın.
+
+### Yunuslar temasında artı simgesi
+
+- [Kod] `ui/radio.rs` `dolphin_radio`, alttaki dört tuşun üçüncüsü. `\u{e710}` yazı tipi simgesi, 21 boyutunda, diğerleri 17.
+- [Kod] Aynı tuş eklerken `\u{e712}`, eklenince `\u{e73e}` gösteriyor. Üç durum da uyumlu olmalı.
+- Dikkat: `draw.rs` `drawn_icon` içine `\u{e710}` eklersen sol menüdeki, ana oynatıcıdaki ve diğer mini temalardaki artılar da değişir.
+
+### Çalma listesi altında öneriler
+
+- [Kaynak] Spotify'ın öneri ve benzer sanatçı uçları 27 Kasım 2024'ten beri yeni ve geliştirme modundaki uygulamalara kapalı: [duyuru](https://developer.spotify.com/blog/2024-11-27-changes-to-the-web-api). Sanatçının popüler şarkıları ucu da Şubat 2026'da kaldırıldı.
+- [Tahmin] Kalan yol: listedeki sanatçılardan birkaçını seçip aramayla veya albümlerinden şarkı bulmak, listede olanları elemek. Bu gerçek Spotify önerisi olmaz, arayüzde öyleymiş gibi sunma.
+- [Kod] Görünüm `library` ve `rows` içinde. Liste sayfa sayfa geldiği için bölüm ancak `more` false olunca gösterilmeli. Önerileri `items` içine katma: sayfalama, silme ve sırayla çalma bozulur.
+- [Kod] Şarkıyı listeye eklemek için `Command::AddTo` hazır. Sonuçları liste başına sakla, istek sınırını tüketme.
+
+### Ana oynatıcıda şarkı sözleri
+
+- [Kaynak] **Engel:** [Spotify Developer Policy](https://developer.spotify.com/policy.md) III. bölüm 5. madde, başka servislerden gelen içeriğin (şarkı sözleri açıkça sayılıyor) entegre edilmesini yasaklıyor. Uygulamanın API erişimi risk altına girebilir. Arda beklemesini istedi, başlama.
+- [Kaynak] [Soloist WebSocket](https://developer.spotify.com/personal/documentation/soloist/reference/websocket-api) belgelerinde söz bilgisi yok.
+- [Kaynak] Teknik olarak olası kaynak [LRCLIB](https://context7.com/tranxuanthang/lrclib/llms.txt): `GET /api/get`, şarkı ve sanatçı adıyla, süre ±2 saniye eşleşiyor, zamanlı LRC metni dönüyor. Sözlerin telif durumu ve kullanım koşulları incelenmedi.
+- [Kod] Yer: `ui/layout.rs` `home`. Konum `Player::progress` ile hesaplanıyor. Yerel modda 3, Web API modunda 8 saniyede bir yenilendiği için zamanlama kayabilir. Çalan şarkı adı dışarı gönderilecekse README'deki gizlilik bölümüne yazılmalı.
+
+### Jam
+
+- [Kaynak] Web API'de Jam yok. Spotify çalışanı 7 Nisan 2025'te yakında da gelmeyeceğini yazdı: [forum](https://community.spotify.com/t5/Spotify-for-Developers/Web-API-info-for-Jams/td-p/6235408). Soloist komutlarında da Jam görünmüyor.
+- Gerçek Jam başlatma ve davet, bilinen resmî yollarla Spotirust içinden yapılamıyor. Belgelenmemiş özel Spotify uçlarını kullanma.
+- [Tahmin] Olası alternatifler: kullanıcıyı Jam için Spotify uygulamasına yönlendirmek veya ortak çalma listesi. İkisi de gerçek Jam değildir. Ayrı iş olarak planlanıyor.
+
+### Yapılmayacak
+
+- Mini oynatıcıda şarkı sözleri **pasif**. Ana oynatıcı için söz eklerken miniye de ekleme.
+
+### Önerilen sıra
+
+[Tahmin] Arda sıra vermezse: kaydırma, arama önerileri, artı simgesi ve tema tuşu, yeniden açılma, liste önerileri. Jam ayrı iş, şarkı sözleri bekliyor.
