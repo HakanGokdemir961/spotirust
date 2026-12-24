@@ -565,17 +565,7 @@ impl App {
                 p.repeat != Repeat::Off,
                 Action::Send(Command::Repeat(p.repeat.next())),
             ),
-            (
-                if self.adding {
-                    "\u{e712}"
-                } else if added {
-                    "\u{e73e}"
-                } else {
-                    "\u{e710}"
-                },
-                added,
-                Action::AddTrack,
-            ),
+            ("", added, Action::AddTrack),
             ("\u{e740}", false, Action::Mini),
         ]
         .into_iter()
@@ -600,7 +590,18 @@ impl App {
             );
             c.fill(Rect(r.0 + 30, r.1 + 8, 1, 15), 0x080c12);
             let face = Rect(r.0 + 32, r.1, 70, 28);
-            c.icon(face, label, if i == 2 { 21 } else { 17 }, color);
+            if i == 2 {
+                let state = if self.adding {
+                    AddState::Adding
+                } else if added {
+                    AddState::Added
+                } else {
+                    AddState::Ready
+                };
+                c.add_badge(Rect(face.0, face.1, 70, 27), state, color, 0x10151c);
+            } else {
+                c.icon(face, label, 17, color);
+            }
             c.fill(Rect(r.0 + 42, r.1 + 26, 48, 2), color);
         }
     }

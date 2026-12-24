@@ -54,6 +54,12 @@ impl Rect {
     }
 }
 mod animation;
+#[derive(Clone, Copy, PartialEq)]
+pub enum AddState {
+    Ready,
+    Adding,
+    Added,
+}
 
 struct Image {
     _data: Arc<[u8]>,
@@ -724,6 +730,70 @@ impl<'a> Canvas<'a> {
             }
             GdipDeleteGraphics(g);
             ok
+        }
+    }
+    /// Ring with a plus, three dots while adding, or a tick on a filled disc.
+    pub fn add_badge(&self, r: Rect, state: AddState, color: u32, mark: u32) {
+        let r = self.place(r);
+        if self.hidden(r) {
+            return;
+        }
+        let unit = self.scale.0 as f32 / 96.;
+        let (x, y) = (r.0 as f32 + r.2 as f32 / 2., r.1 as f32 + r.3 as f32 / 2.);
+        let at = |dx: f32, dy: f32| PointF {
+            X: x + dx * unit,
+            Y: y + dy * unit,
+        };
+        let argb = |c| 0xff000000 | self.theme.color(c);
+        unsafe {
+            let (mut g, mut pen, mut brush) = (null_mut(), null_mut(), null_mut());
+            if GdipCreateFromHDC(self.dc, &mut g) != 0 {
+                return;
+            }
+            GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+            GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
+            let done = state == AddState::Added;
+            if GdipCreateSolidFill(argb(color), &mut brush) == 0
+                && GdipCreatePen1(
+                    argb(if done { mark } else { color }),
+                    1.7 * unit,
+                    UnitPixel,
+                    &mut pen,
+                ) == 0
+            {
+                GdipSetPenStartCap(pen, LineCapRound);
+                GdipSetPenEndCap(pen, LineCapRound);
+                GdipSetPenLineJoin(pen, LineJoinRound);
+                let disc = |r: f32, dx: f32| {
+                    let p = at(dx - r, -r);
+                    GdipFillEllipse(g, brush.cast(), p.X, p.Y, 2. * r * unit, 2. * r * unit);
+                };
+                let line = |points: &[PointF]| {
+                    GdipDrawLines(g, pen, points.as_ptr(), points.len() as i32);
+                };
+                if done {
+                    disc(9., 0.);
+                    line(&[at(-4., 0.3), at(-1.2, 3.1), at(4.2, -2.8)]);
+                } else {
+                    let p = at(-8.2, -8.2);
+                    GdipDrawEllipse(g, pen, p.X, p.Y, 16.4 * unit, 16.4 * unit);
+                    if state == AddState::Adding {
+                        for dx in [-3.8, 0., 3.8] {
+                            disc(1.2, dx);
+                        }
+                    } else {
+                        line(&[at(-4., 0.), at(4., 0.)]);
+                        line(&[at(0., -4.), at(0., 4.)]);
+                    }
+                }
+            }
+            if !pen.is_null() {
+                GdipDeletePen(pen);
+            }
+            if !brush.is_null() {
+                GdipDeleteBrush(brush.cast());
+            }
+            GdipDeleteGraphics(g);
         }
     }
     pub fn icon(&mut self, r: Rect, code: &str, size: i32, color: u32) {

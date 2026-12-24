@@ -261,5 +261,10 @@ fn main() {
     if std::env::args_os().nth(1).is_some_and(|a| a == ui::UPDATE) {
         std::process::exit(ui::update_in_place());
     }
-    ui::run()
+    let mut args = std::env::args().skip(1);
+    let updated = args.next().is_some_and(|a| a == ui::UPDATED);
+    if updated {
+        ui::wait_for_exit(args.next().and_then(|id| id.parse().ok()));
+    }
+    ui::run(updated)
 }

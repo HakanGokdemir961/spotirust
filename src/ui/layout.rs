@@ -4,6 +4,8 @@ use crate::theme::{mix, ON_ACCENT, ON_TEXT};
 pub(super) const SIDE: i32 = 264;
 pub(super) const X: i32 = SIDE + 24;
 const GLOW: i32 = 260;
+/// Marks a waiting update in every theme.
+const NOTICE: u32 = 0xffcf40;
 pub(super) fn clock(ms: u32) -> String {
     format!("{}:{:02}", ms / 60_000, ms / 1000 % 60)
 }
@@ -193,6 +195,15 @@ impl App {
                     600,
                     INK,
                 );
+            } else if let Some((r, Action::MatchThemes)) = self.hit(self.mouse) {
+                let tip = Rect(r.0 + r.2 - 250, 118, 250, 30);
+                c.round(tip, 8, HOVER);
+                let label = if self.settings_tab == SettingsTab::MiniThemes {
+                    "Ana temayı mini temayla eşle"
+                } else {
+                    "Mini temayı ana temayla eşle"
+                };
+                c.center(tip, label, 14, 600, INK);
             } else if let Some((r, Action::Send(Command::Enqueue(_)))) = self.hit(self.mouse) {
                 let tip = Rect(r.0 - 78, r.1 - 32, 116, 30);
                 c.round(tip, 8, HOVER);
@@ -251,6 +262,11 @@ impl App {
                 c.circle(x + 17, 37, 17, if hot { HOVER } else { PANEL });
             }
             c.icon(r, icon, 16, if selected { GREEN } else { INK });
+            if !account && self.system.available() {
+                c.circle(x + 28, 25, 8, 0x101112);
+                c.circle(x + 28, 25, 7, NOTICE);
+                c.center(Rect(x + 21, 17, 14, 15), "!", 12, 800, 0x201a00);
+            }
         }
         let liked = self.view == View::Liked;
         for (r, name, selected, view) in [
@@ -977,6 +993,30 @@ impl App {
                 self.settings_tab == tab,
                 Action::SettingsTab(tab),
             );
+        }
+        if self.system.available() {
+            c.circle(X + 402 + 95, 96, 4, NOTICE);
+        }
+        // The narrowest window has room for a symbol only.
+        let wide = width >= 512 + 160;
+        let r = if wide {
+            Rect(X + width - 146, 78, 146, 36)
+        } else {
+            Rect(X + width - 36, 78, 36, 36)
+        };
+        let same = self.theme.1 == self.theme.2;
+        let hot = self.target(r, Action::MatchThemes);
+        c.round(r, 18, if hot { 0x444951 } else { HOVER });
+        let color = if same { GREEN } else { INK };
+        let link = Rect(r.0 + if wide { 6 } else { 0 }, r.1, 36, 36);
+        c.icon(link, if same { "\u{e73e}" } else { "\u{e71b}" }, 15, color);
+        if wide {
+            let label = if same {
+                "Temalar eşit"
+            } else {
+                "Temaları eşle"
+            };
+            c.text(Rect(r.0 + 42, r.1, r.2 - 46, 36), label, 14, 600, color);
         }
         match self.settings_tab {
             SettingsTab::System => self.system_page(c, width),

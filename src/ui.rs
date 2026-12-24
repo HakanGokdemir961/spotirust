@@ -20,7 +20,7 @@ mod queue;
 mod radio;
 mod scroll;
 mod system;
-pub(crate) use system::{update_in_place, UPDATE};
+pub(crate) use system::{update_in_place, wait_for_exit, UPDATE, UPDATED};
 mod volume;
 use crate::theme::{MiniTheme, Theme};
 use soloist::{Event, Mode, Port, Request};
@@ -34,6 +34,8 @@ enum SettingsTab {
 #[derive(Clone, Debug)]
 enum Action {
     MainTheme(MiniTheme),
+    /// Uses the theme chosen on the open tab for both players.
+    MatchThemes,
     PickFile(bool),
     Edit(Option<String>),
     Folder,
@@ -207,6 +209,8 @@ struct PlaylistStart {
 struct App {
     queue: queue::Queue,
     back: Vec<View>,
+    /// When to search for what is being typed.
+    suggest: Option<Instant>,
     home_rows: usize,
     solo: Port,
     download: Option<mpsc::Receiver<install::Event>>,
@@ -330,6 +334,7 @@ impl App {
             artist_retry: Default::default(),
             view: View::Discover,
             back: Vec::new(),
+            suggest: None,
             home_rows: 0,
             items: vec![],
             covers: PlaylistCovers::default(),
@@ -622,6 +627,7 @@ impl App {
     }
     fn navigate(&mut self, view: View, offset: u32) {
         self.queue.open = false;
+        self.suggest = None;
         self.pending_link = None;
         if !matches!(view, View::Artist(_) | View::Album(_) | View::Playlist(_)) {
             self.back.clear();
@@ -676,7 +682,7 @@ impl App {
                 }
                 self.playlist_next
             } else {
-                self.offset + LIMIT
+                self.offset + api::page_size(&self.view)
             };
             if self.send(Command::Browse(self.view.clone(), next)) {
                 self.offset = next;
@@ -857,10 +863,25 @@ impl App {
             && self.retry_at.is_none()
             && self.access_denied.is_none()
     }
+    /// Closing the app would stop this music, unlike Spotify's own playback.
+    fn playing_here(&self) -> bool {
+        (self.offline.active() || self.solo.enabled())
+            && self.player.as_ref().is_some_and(|p| p.playing)
+    }
+    fn restart(&mut self) {
+        if self.system.relaunch() {
+            unsafe {
+                PostMessageW(self.window, WM_CLOSE, 0, 0);
+            }
+        }
+    }
     fn tick(&mut self) -> bool {
         let now = Instant::now();
         let mut dirty = self.solo_events();
-        dirty |= self.system.tick();
+        dirty |= self.system.tick(self.playing_here());
+        if self.system.take_restart() {
+            self.restart();
+        }
         if let Some((cmd, until)) = self.pending_context.take() {
             if !self.connected || self.offline.active() || !self.solo.mode.paired() || now >= until
             {
@@ -1036,12 +1057,16 @@ impl App {
                     self.updated = now;
                 }
                 Ok(Reply::Page(p)) => {
-                    if let Command::Browse(View::Playlist(_), offset) = &cmd {
-                        self.playlist_next = offset + LIMIT;
+                    if let Command::Browse(view @ View::Playlist(_), offset) = &cmd {
+                        self.playlist_next = offset + api::page_size(view);
                     }
                     if self.view == View::Lists {
                         self.items.clone_from(&self.shelf.lists);
                     } else {
+                        if matches!(cmd, Command::Browse(View::Search(..), 0)) {
+                            self.items.clear();
+                            self.scroll.set(0);
+                        }
                         self.items.extend(p.items);
                     }
                     self.more = p.more;
@@ -1263,8 +1288,11 @@ impl App {
                         self.queue.failed();
                         continue;
                     }
+                    if matches!(cmd, Command::Browse(View::Search(..), 0)) {
+                        self.items.clear();
+                    }
                     if matches!(&cmd, Command::Browse(v,_) if *v!=View::Lists) && self.offset > 0 {
-                        self.offset -= LIMIT;
+                        self.offset -= api::page_size(&self.view);
                         self.scroll.pending = 0.;
                     }
                     if matches!(&cmd,Command::Play(uri) if self.pending_shuffle.as_ref().is_some_and(|(target,_)|target==uri))
@@ -1308,6 +1336,12 @@ impl App {
         {
             self.load_more();
             dirty |= self.loading;
+        }
+        // One search at a time: the queue of requests stays short.
+        if !self.loading && self.suggest.is_some_and(|at| now >= at) {
+            self.suggest = None;
+            self.suggest(self.input());
+            dirty = true;
         }
         if self.pending_shuffle.is_some() {
             self.finish_playlist_shuffle(now);
@@ -1379,9 +1413,43 @@ impl App {
             self.tell(e.message())
         }
     }
+    fn typed(&mut self, now: Instant) {
+        if matches!(self.view, View::Search(..)) && self.connected {
+            self.suggest = Some(now + Duration::from_millis(300));
+        }
+    }
+    /// Searches for the typed text without Enter. Unlike `navigate`, it keeps
+    /// the text box and the previous results until the new ones arrive.
+    fn suggest(&mut self, text: String) {
+        let View::Search(q, kind) = &self.view else {
+            return;
+        };
+        // Links play music and only do so after Enter.
+        let link = text.contains("://") || text.starts_with("spotify:");
+        if *q == text || link || text.chars().count() == 1 {
+            return;
+        }
+        let kind = *kind;
+        self.view = View::Search(text.clone(), kind);
+        self.edit_view = Some(self.view.clone());
+        self.offset = 0;
+        self.more = false;
+        if text.is_empty() {
+            self.items.clear();
+            return;
+        }
+        self.loading = self.send(Command::Browse(self.view.clone(), 0));
+    }
     fn search(&mut self, q: String) {
         if q.is_empty() {
             self.tell("Şarkı veya sanatçı adı gir.");
+            return;
+        }
+        // The suggestions already are the results of this search.
+        if self.connected
+            && matches!(&self.view, View::Search(old, _) if *old == q)
+            && (self.loading || !self.items.is_empty())
+        {
             return;
         }
         if self.solo.enabled() {
@@ -1596,10 +1664,22 @@ impl App {
             Action::Delete(list) => self.confirm = Some(list),
             Action::Startup => self.system.toggle_start(),
             Action::AutoUpdate => self.system.toggle_auto(),
-            Action::Update => self.system.update(),
+            Action::Update => self.system.act(),
             Action::PickColor(i) => self.picker = Some(i),
             Action::MiniTheme(mode) => self.apply_theme(Theme(self.theme.0, mode, self.theme.2)),
             Action::MainTheme(mode) => self.apply_theme(Theme(self.theme.0, self.theme.1, mode)),
+            Action::MatchThemes => {
+                let Theme(colors, mini, main) = self.theme;
+                if mini == main {
+                    return;
+                }
+                let theme = if self.settings_tab == SettingsTab::MiniThemes {
+                    mini
+                } else {
+                    main
+                };
+                self.apply_theme(Theme(colors, theme, theme));
+            }
             Action::SettingsTab(tab) => self.settings_tab = tab,
             Action::ResetColors => {
                 let mut theme = self.theme;
@@ -2080,6 +2160,16 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_COMMAND if (wp >> 16) as u16 == EN_CHANGE as u16 => {
             keyboard::text_changed();
+            // The app's own changes to the box come while STATE is borrowed.
+            STATE.with(|cell| {
+                if let Ok(mut state) = cell.try_borrow_mut() {
+                    if let Some((app, _)) = state.as_mut() {
+                        if lp as HWND == app.edit {
+                            app.typed(Instant::now());
+                        }
+                    }
+                }
+            });
             return 0;
         }
         WM_CTLCOLOREDIT => {
@@ -2102,7 +2192,6 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     let mut picker = None;
     let mut files = None;
     let mut confirm = None;
-    let mut popup = None;
     let mut menu = None;
     let handled = STATE.with(|cell| {
         let mut state = cell.try_borrow_mut().ok()?;
@@ -2211,18 +2300,15 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_TIMER => {
                 // Keep processing playback replies even while the window is minimized.
                 let dirty = app.tick();
-                if IsIconic(window) == 0 {
-                    popup = app.system.popup.take();
-                    if !app.shelf.loading && popup.is_none() {
-                        if let Some((uri, pt)) = app.menu_track.take() {
-                            if app.connected {
-                                menu = Some((
-                                    uri,
-                                    pt,
-                                    app.shelf.lists.clone(),
-                                    app.shelf.more && !app.shelf.failed,
-                                ))
-                            }
+                if IsIconic(window) == 0 && !app.shelf.loading {
+                    if let Some((uri, pt)) = app.menu_track.take() {
+                        if app.connected {
+                            menu = Some((
+                                uri,
+                                pt,
+                                app.shelf.lists.clone(),
+                                app.shelf.more && !app.shelf.failed,
+                            ))
                         }
                     }
                 }
@@ -2425,14 +2511,6 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         Some(0)
     });
     // The modal dialog pumps window messages. Release the STATE borrow first.
-    if let Some(msg) = popup {
-        MessageBoxW(
-            window,
-            wide(&msg).as_ptr(),
-            wide("Spotirust").as_ptr(),
-            MB_OK | MB_ICONINFORMATION,
-        );
-    }
     if let Some(list) = confirm {
         let msg=format!("“{}” çalma listesini kitaplığından kaldırmak istiyor musun?\nŞarkılar Spotify’dan silinmez.",list.title);
         if MessageBoxW(
@@ -2588,7 +2666,7 @@ unsafe fn scroll_step(window: HWND) -> bool {
     true
 }
 
-pub fn run() {
+pub fn run(updated: bool) {
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let initial = display_scale(GetDpiForSystem(), false);
@@ -2693,7 +2771,7 @@ pub fn run() {
         app.editor.description = desc;
         let initialized =
             RoInitialize(windows::Win32::System::WinRT::RO_INIT_SINGLETHREADED).is_ok();
-        app.system.start();
+        app.system.start(updated);
         app.restoring = app.send(Command::Restore);
         STATE.with(|s| s.replace(Some((app, res))));
         SetTimer(hwnd, 1, 100, None);
@@ -3498,6 +3576,17 @@ mod tests {
             }
             app.click((355, 300));
             assert_eq!(app.theme.1, MiniTheme::Retro);
+            // An update marks the settings symbol and the system tab.
+            app.system.found("v99.0.0");
+            app.system.tick(false);
+            app.mouse = (824, 96);
+            frame(&mut app, "settings-update", 874, 590);
+            app.click((824, 96));
+            assert_eq!(app.theme.2, MiniTheme::Retro);
+            app.mouse = (-1, -1);
+            app.act(Action::SettingsTab(SettingsTab::System));
+            frame(&mut app, "settings-update", w, h);
+            app.system = Default::default();
 
             // A removed song stays visible but offers neither play nor queue.
             app.navigate(View::Lists, 0);
@@ -3546,6 +3635,17 @@ mod tests {
                 app.updated = Instant::now();
                 frame(&mut app, &format!("mini-{mini:?}"), 600, 162);
             }
+            app.theme.1 = MiniTheme::Dolphins;
+            app.adding = true;
+            frame(&mut app, "adding", 600, 162);
+            app.adding = false;
+            app.last_added = Some(SaveTrack {
+                uri: app.player.as_ref().unwrap().item.uri.clone(),
+                playlist: app.last_playlist().cloned(),
+            });
+            frame(&mut app, "added", 600, 162);
+            app.last_added = None;
+            app.theme.1 = MiniTheme::Retro;
             // The road rolls while the song moves and stops with it.
             let mut at = |ms, playing, name: &str| {
                 let p = app.player.as_mut().unwrap();
@@ -3577,6 +3677,102 @@ mod tests {
             DeleteObject(bmp);
             DeleteDC(dc);
             ReleaseDC(null_mut(), screen);
+        }
+    }
+    #[test]
+    fn matching_themes_follows_the_open_tab_and_keeps_colours() {
+        let mut app = App::new(null_mut(), null_mut());
+        let colors = [1, 2, 3, 4];
+        for (tab, expected) in [
+            (SettingsTab::MainThemes, MiniTheme::Retro),
+            (SettingsTab::System, MiniTheme::Retro),
+            (SettingsTab::MiniThemes, MiniTheme::Dolphins),
+        ] {
+            app.theme = Theme(colors, MiniTheme::Dolphins, MiniTheme::Retro);
+            app.settings_tab = tab;
+            app.act(Action::MatchThemes);
+            assert_eq!(app.theme, Theme(colors, expected, expected));
+        }
+    }
+    #[test]
+    fn typing_searches_after_a_pause_and_replaces_old_results() {
+        unsafe {
+            let edit = CreateWindowExW(
+                0,
+                wide("EDIT").as_ptr(),
+                null(),
+                0,
+                0,
+                0,
+                100,
+                20,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            let mut app = App::new(null_mut(), edit);
+            let (tx, rx) = mpsc::sync_channel(8);
+            let (replies, inbox) = mpsc::channel();
+            app.web = tx;
+            app.inbox = inbox;
+            app.connected = true;
+            app.next_poll = Instant::now() + Duration::from_secs(60);
+            app.navigate(View::Search(String::new(), Kind::Track), 0);
+            app.edit_view = Some(app.view.clone());
+            let write = |app: &mut App, text: &str| {
+                SetWindowTextW(edit, wide(text).as_ptr());
+                app.typed(Instant::now());
+                app.tick();
+                assert!(app.loading || !matches!(rx.try_recv(), Ok(Command::Browse(..))));
+                app.suggest = app.suggest.map(|_| Instant::now());
+                app.tick();
+                rx.try_iter().find_map(|c| match c {
+                    Command::Browse(View::Search(q, _), 0) => Some(q),
+                    _ => None,
+                })
+            };
+            assert_eq!(write(&mut app, "a"), None);
+            assert_eq!(write(&mut app, "ada").as_deref(), Some("ada"));
+            // The box keeps its text and caret: `sync_edit` sees a known view.
+            assert!(app.edit_view.as_ref() == Some(&app.view));
+            // The next search waits for the running one.
+            assert_eq!(write(&mut app, "ada m"), None);
+            let page = |title: &str| {
+                Ok(Reply::Page(Page {
+                    items: vec![Item {
+                        title: title.into(),
+                        ..Default::default()
+                    }],
+                    more: false,
+                }))
+            };
+            let search = |q: &str| Command::Browse(View::Search(q.into(), Kind::Track), 0);
+            replies
+                .send((true, search("ada"), page("first"), true))
+                .unwrap();
+            app.tick();
+            assert_eq!(app.view, View::Search("ada m".into(), Kind::Track));
+            assert_eq!(app.items[0].title, "first");
+            replies
+                .send((true, search("ada m"), page("second"), true))
+                .unwrap();
+            app.tick();
+            assert_eq!(app.items.len(), 1);
+            assert_eq!(app.items[0].title, "second");
+            // Enter does not repeat a search whose results are on screen.
+            while rx.try_recv().is_ok() {}
+            app.act(Action::Submit);
+            assert!(rx.try_recv().is_err());
+            // Links wait for Enter, and other pages never search.
+            for text in ["https://open.spotify.com/track/abc", "spotify:track:abc"] {
+                app.suggest(text.into());
+                assert!(rx.try_recv().is_err());
+            }
+            app.navigate(View::Soloist, 0);
+            app.typed(Instant::now());
+            assert!(app.suggest.is_none());
+            DestroyWindow(edit);
         }
     }
     /// Prints how long one frame of a scrolled list takes with real cover sizes.

@@ -17,7 +17,9 @@ use windows_sys::Win32::{
     System::{
         Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
         Registry::*,
-        Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE},
+        Threading::{
+            GetExitCodeProcess, OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
+        },
     },
     UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW},
 };
@@ -26,6 +28,10 @@ const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const REPO: &str = "HakanGokdemir961/spotirust";
 /// Starts this program only to replace its own file, with administrator rights.
 pub(crate) const UPDATE: &str = "--update";
+/// Tells the new version which process to wait for. It also stops a package
+/// with a wrong version number from updating again and again.
+pub(crate) const UPDATED: &str = "--updated";
+const RECHECK: Duration = Duration::from_secs(60 * 60);
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 fn startup(enable: Option<bool>) -> Option<bool> {
     let key = wide(RUN);
@@ -60,6 +66,18 @@ fn startup(enable: Option<bool>) -> Option<bool> {
         (result == 0).then_some(enable.unwrap_or(false))
     }
 }
+/// The old version must be gone before its file and Soloist are touched.
+pub(crate) fn wait_for_exit(id: Option<u32>) {
+    let Some(id) = id else { return };
+    unsafe {
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, id);
+        if !process.is_null() {
+            WaitForSingleObject(process, 15000);
+            CloseHandle(process);
+        }
+    }
+}
+/// The file holds "0" once automatic updates are switched off.
 fn pref() -> Option<PathBuf> {
     Some(
         PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
@@ -265,16 +283,27 @@ pub(super) struct Settings {
     rx: Option<mpsc::Receiver<Event>>,
     status: String,
     installed: bool,
-    pub popup: Option<String>,
+    /// The app has just been opened, so an update may install by itself.
+    opening: bool,
+    /// The running installation was not asked for by a click.
+    unasked: bool,
+    restart: bool,
+    recheck: Option<Instant>,
+    /// Where this program was started from, before an update renames the file.
+    exe: Option<PathBuf>,
 }
 impl Settings {
-    pub fn start(&mut self) {
-        if let Ok(exe) = std::env::current_exe() {
-            clean(&exe);
+    pub fn start(&mut self, updated: bool) {
+        self.exe = std::env::current_exe().ok();
+        if let Some(exe) = &self.exe {
+            clean(exe);
         }
         self.startup = startup(None) == Some(true);
-        self.auto = pref().is_some_and(|p| p.is_file());
-        self.update()
+        self.auto = pref()
+            .and_then(|p| fs::read_to_string(p).ok())
+            .is_none_or(|v| v.trim() != "0");
+        self.opening = !updated;
+        self.request(None);
     }
     pub fn toggle_start(&mut self) {
         if let Some(v) = startup(Some(!self.startup)) {
@@ -285,31 +314,53 @@ impl Settings {
     }
     pub fn toggle_auto(&mut self) {
         let Some(p) = pref() else { return };
-        let result = if self.auto {
-            fs::remove_file(p)
-        } else {
-            fs::create_dir_all(p.parent().unwrap()).and_then(|_| fs::write(p, b"1"))
-        };
+        let value = if self.auto { "0" } else { "1" };
+        let result =
+            fs::create_dir_all(p.parent().unwrap()).and_then(|_| fs::write(p, value.as_bytes()));
         if result.is_ok() {
             self.auto = !self.auto
         } else {
             self.status = "Ayar kaydedilemedi.".into()
         }
     }
-    fn available(&self) -> bool {
+    /// A newer version waits, so the settings carry a yellow mark.
+    pub fn available(&self) -> bool {
         self.latest
             .as_ref()
             .is_some_and(|r| version(&r.tag) > version(CURRENT))
     }
-    pub fn update(&mut self) {
-        if self.rx.is_some() || self.installed {
-            return;
+    /// The button on the system page: check, install or restart.
+    pub fn act(&mut self) {
+        if self.installed {
+            self.restart = true;
+        } else if self.rx.is_none() {
+            self.opening = false;
+            self.unasked = false;
+            self.request(self.latest.clone().filter(|_| self.available()));
         }
-        let release = if self.available() {
-            self.latest.clone()
-        } else {
-            None
-        };
+    }
+    pub fn take_restart(&mut self) -> bool {
+        std::mem::take(&mut self.restart)
+    }
+    /// Starts the new version, which waits until this process has ended.
+    pub fn relaunch(&mut self) -> bool {
+        let started = self.exe.as_ref().is_some_and(|exe| {
+            std::process::Command::new(exe)
+                .args([UPDATED, &std::process::id().to_string()])
+                .spawn()
+                .map(|child| unsafe {
+                    AllowSetForegroundWindow(child.id());
+                })
+                .is_ok()
+        });
+        if !started {
+            self.status = "Güncellendi ama yeniden açılamadı. Uygulamayı kapatıp aç.".into();
+        }
+        started
+    }
+    /// Checks for a version, or installs `release`.
+    fn request(&mut self, release: Option<Release>) {
+        self.recheck = Some(Instant::now() + RECHECK);
         self.status = if release.is_some() {
             "Paket indiriliyor ve doğrulanıyor…"
         } else {
@@ -337,30 +388,38 @@ impl Settings {
             let _ = tx.send(res.unwrap_or(Event::Failed));
         });
     }
-    pub fn tick(&mut self) -> bool {
-        let Some(event) = self.rx.as_ref().and_then(|r| r.try_recv().ok()) else {
+    /// `music` is true while this app itself plays: a restart would stop it.
+    pub fn tick(&mut self, music: bool) -> bool {
+        let Some(rx) = &self.rx else {
+            if self.recheck.is_some_and(|at| Instant::now() >= at) && !self.available() {
+                self.request(None);
+            }
             return false;
         };
+        let event = match rx.try_recv() {
+            Ok(event) => event,
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Disconnected) => Event::Failed,
+        };
         self.rx = None;
+        let opening = std::mem::take(&mut self.opening);
         match event {
             Event::Found(r) => {
                 let tag = r.tag.clone();
                 self.latest = Some(r);
-                if self.available() {
-                    self.status = format!("{tag} sürümü hazır.");
-                    if self.auto {
-                        self.update()
-                    } else {
-                        self.popup=Some(format!("Yeni güncelleme mevcut ({tag}).\nAyarlar → Sistem bölümünden güncelleyebilirsin."))
-                    }
-                } else {
+                if !self.available() {
                     self.status = "Güncelsin.".into()
+                } else if opening && self.auto && !music {
+                    self.unasked = true;
+                    self.request(self.latest.clone());
+                } else {
+                    self.status = format!("{tag} sürümü hazır. Güncelle’ye bas.")
                 }
             }
             Event::Installed => {
                 self.installed = true;
-                self.status = "Güncellendi. Uygulamayı yeniden aç.".into();
-                self.popup = Some(self.status.clone())
+                self.status = "Güncellendi. Yeniden aç’a bas.".into();
+                self.restart = !(self.unasked && music);
             }
             Event::Denied => {
                 self.status = "İzin verilmedi. Güncelle’ye basıp Windows iznini onayla.".into()
@@ -388,7 +447,7 @@ impl App {
             ),
             (
                 201,
-                "Otomatik güncelle",
+                "Açılışta otomatik güncelle",
                 self.system.auto,
                 Action::AutoUpdate,
             ),
@@ -420,7 +479,7 @@ impl App {
         );
         c.text(
             Rect(X + 18, 319, width - 36, 25),
-            "Her açılışta bir kez yeni sürüm kontrol edilir.",
+            "Yeni sürüm açılışta ve her saat kontrol edilir.",
             14,
             400,
             DIM,
@@ -432,11 +491,13 @@ impl App {
             500,
             INK,
         );
-        if self.system.rx.is_none() && !self.system.installed {
+        if self.system.rx.is_none() {
             self.button(
                 c,
                 Rect(X + 18, 381, 160, 38),
-                if self.system.available() {
+                if self.system.installed {
+                    "Yeniden aç"
+                } else if self.system.available() {
                     "Güncelle"
                 } else {
                     "Kontrol et"
@@ -498,4 +559,63 @@ fn update_versions() {
     assert!(version("v0.10.0") > version("0.9.8"));
     assert!(version("v1.2.0-rc1").is_none());
     assert!(version("v1.0.1/abc").is_none());
+}
+#[cfg(test)]
+impl Settings {
+    /// A released version waits, without any network access.
+    pub fn found(&mut self, tag: &str) {
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        tx.send(Event::Found(Release {
+            tag: tag.into(),
+            hash: String::new(),
+            url: "invalid".into(),
+            size: 1,
+        }))
+        .unwrap();
+    }
+}
+#[test]
+fn updates_install_when_opening_and_otherwise_wait_for_a_click() {
+    let answer = |s: &mut Settings, event| {
+        let (tx, rx) = mpsc::channel();
+        s.rx = Some(rx);
+        tx.send(event).unwrap();
+    };
+    // Already open: only the mark appears, with or without music.
+    for music in [false, true] {
+        let mut s = Settings {
+            auto: true,
+            ..Default::default()
+        };
+        s.found("v99.0.0");
+        assert!(s.tick(music) && s.available() && s.rx.is_none());
+        assert!(!s.take_restart());
+        answer(&mut s, Event::Denied);
+        s.tick(music);
+        assert!(s.available() && !s.installed && !s.take_restart());
+        // A click updates and restarts even while music plays.
+        answer(&mut s, Event::Installed);
+        s.tick(music);
+        assert!(s.take_restart() && !s.take_restart());
+    }
+    // Music that started during an unasked download is not interrupted.
+    let mut s = Settings {
+        unasked: true,
+        ..Default::default()
+    };
+    answer(&mut s, Event::Installed);
+    s.tick(true);
+    assert!(!s.take_restart());
+    s.act();
+    assert!(s.take_restart());
+    // The version that was just installed never counts as news.
+    let mut s = Settings {
+        opening: true,
+        auto: true,
+        ..Default::default()
+    };
+    s.found(CURRENT);
+    s.tick(false);
+    assert!(!s.available() && s.rx.is_none() && !s.take_restart());
 }

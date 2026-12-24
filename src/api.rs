@@ -18,6 +18,13 @@ use windows::{
 };
 
 pub const LIMIT: u32 = 10;
+/// Search allows 10 rows per request, the song lists allow 50.
+pub fn page_size(view: &View) -> u32 {
+    match view {
+        View::Playlist(_) | View::Liked => 50,
+        _ => LIMIT,
+    }
+}
 const REMOVED: &str = "Spotify’dan kaldırılmış şarkı";
 const TOKEN: &str = "https://accounts.spotify.com/api/token";
 const API: &str = "https://api.spotify.com/v1";
@@ -433,7 +440,7 @@ fn play_body(uri: &str, list: Option<&str>) -> Result<String> {
     }
 }
 fn route(view: &View, offset: u32) -> Result<String> {
-    let suffix = format!("limit={LIMIT}&offset={offset}");
+    let suffix = format!("limit={}&offset={offset}", page_size(view));
     Ok(match view {
         View::Search(q, k) => format!("/search?type={}&q={}&{suffix}", k.key(), auth::encode(q)?),
         View::Artist(a) => format!(
