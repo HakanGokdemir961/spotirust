@@ -78,6 +78,12 @@ Mavi çubuklar bu bilgisayarda Soloist veya Spotify masaüstünün çaldığı s
 
 Spotirust en fazla sekiz liste kimliğini şifreli Web API oturumuyla birlikte saklar. Bağlantıyı kestiğinde bu kayıt da silinir. Önceki sürümden gelen bağlantılarda yeni dinlemelerle geçmiş oluşur. Spotify’daki önceki dinlemeleri de almak için hesabını yeniden bağlayıp dinleme geçmişi iznini verebilirsin. Uygulama son 50 parçada Spotify’ın bildirdiği liste bilgilerini kullanır.
 
+## Android
+
+`mobile` klasöründeki uygulama telefondaki Spotify uygulamasını yönetir, sesi kendisi çalmaz. Spotify uygulaması ve Premium gerekir. Arama, kitaplık, sanatçı ve albüm sayfaları, sıra, cihaz seçimi ile Klasik ve Retrowave temaları vardır. Jam henüz yoktur. Oturum, Android Keystore ile şifrelenerek yalnızca telefonda saklanır.
+
+Giriş, masaüstündekiyle aynı Client ID ve yönlendirme adresini kullanır. Tarayıcıda izinleri onayladıktan sonra Spotirust'a dön.
+
 ## Hesap bağlantısı
 
 Spotify profil fotoğrafın sol üstte ve **Hesap** sayfasında görünür. Fotoğraf arka planda yüklenir ve yalnızca bellekte tutulur. Spotify bir fotoğraf döndürmezse hesap simgesi görünür.
@@ -111,9 +117,15 @@ Ana oynatıcının sol altındaki şarkı adına tıklayarak albümü, sanatçı
 
 Sıra özelliği Soloist veya Spotify Connect ile çalışır. Windows medya oturumu tek başına Spotify sırasına erişemez.
 
+Soloist'te bir çalma listesi, albüm veya sanatçı bitince Spotirust, çalan sanatçılara ve türlere göre aramayla bulduğu farklı şarkıları sıraya ekler. Bunlar Spotify'ın kendi önerileri değildir ve Web API bağlantısı gerektirir. **Tekrar** açıksa liste başa döner. Bağlantı yoksa veya şarkı bulunamazsa Spotify'ın otomatik çalması devam eder.
+
 ### Jam
 
-**Sıra** panelindeki **Jam** düğmesinden **Jam başlat** seçeneğine bastığında Spotify uygulaması açılır. Jam’i orada başlatıp davet bağlantısını arkadaşlarına gönderirsin. Sana gelen bir Jam bağlantısını açmak için **Bağlantıyla katıl** seçeneğine bas, bağlantıyı arama kutusuna yapıştır ve Enter’a bas. Spotify’ın [Jam kurallarına](https://support.spotify.com/article/jam/) göre başlatmak ve uzaktan katılmak için Premium gerekir. Soloist açıkken müzik Spotify uygulamasına geçebilir.
+Arkadaşlarınla aynı anda dinlemek için **Sıra** panelindeki **Jam** düğmesinden **Jam başlat** seçeneğine bas ve kopyalanan `JAM-…` kodunu gönder. Katılmak için **Kodla katıl** seçeneğine bas, kodu arama kutusuna yapıştır ve Enter'a bas. En fazla 10 kişi katılabilir.
+
+- Müziği yalnızca Jam'i başlatan kişi yönetir. Diğerleri **sıraya ekle** simgesiyle onun sırasına şarkı gönderebilir.
+- Bu, Spotify'ın Jam özelliği değildir. Herkesin Spotirust kullanması ve müziği kendi Premium hesabından çalması gerekir.
+- Sunucuya (`jam-sunucu`) çalan şarkının kimliği, adı, sanatçısı, konumu ve çalıp çalmadığı gönderilir. Hesap bilgisi veya ses gönderilmez. Oda, Jam bitince veya 15 dakika boş kalınca silinir. Kodu bilen herkes katılabilir.
 
 ## Çalan şarkıyı ekleme
 

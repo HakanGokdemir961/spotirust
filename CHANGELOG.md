@@ -1,10 +1,23 @@
 # Sürüm notları
 
-## Yayınlanmadı
+## v0.8.0
+
+### Dinleme
+
+- Soloist'te bir liste, albüm veya sanatçı bitince hep aynı öneriler çalmıyor. Spotirust, dinlediğin sanatçılara ve türlere göre farklı şarkılar seçip sıraya ekler. **Tekrar** açıksa liste başa döner.
+- Sanatçı sayfasına **Çal** düğmesi eklendi. **Karıştır** açıksa sanatçının şarkıları karışık, kapalıysa en popüler olanlardan başlayarak çalar.
 
 ### Jam
 
-- **Sıra** panelindeki **Jam** düğmesi Spotify’da Jam başlatmayı ve davet bağlantısıyla katılmayı kolaylaştırır. Normal Spotify kullananlar da katılabilir.
+- **Sıra** panelindeki **Jam** düğmesiyle arkadaşlarınla aynı anda dinleyebilirsin. Jam'i başlatan kişi müziği yönetir, diğerleri davet koduyla katılıp sıraya şarkı ekler. Herkesin Spotirust kullanması ve müziği kendi hesabından çalması gerekir.
+
+### Açılış
+
+- Uygulama her zaman ana sayfada açılır.
+
+### Android
+
+- Spotirust'ın ilk Android sürümü: giriş, arama, kitaplık, çalma kontrolü, sıra, cihaz seçimi ve Retrowave teması. Müziği telefondaki Spotify uygulaması çalar, Premium gerekir.
 
 ## v0.7.2
 

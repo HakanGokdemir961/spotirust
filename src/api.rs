@@ -427,6 +427,14 @@ fn page(obj: &Json, view: &View) -> Result<Page> {
     })
 }
 fn play_body(uri: &str, list: Option<&str>) -> Result<String> {
+    // Spotify starts an artist with the most popular songs.
+    if let Some(artist) = list.filter(|_| uri.is_empty()) {
+        return if artist.strip_prefix("spotify:artist:").is_some_and(valid_id) {
+            Ok(format!(r#"{{"context_uri":"{artist}"}}"#))
+        } else {
+            Err(fail("Sanatçı bulunamadı."))
+        };
+    }
     if uri.strip_prefix("spotify:album:").is_some_and(valid_id) {
         return Ok(format!(r#"{{"context_uri":"{uri}"}}"#));
     }
@@ -1524,6 +1532,13 @@ mod tests {
             r#"{"context_uri":"spotify:playlist:xyz"}"#
         );
         assert!(play_body("spotify:track:abc", Some("bad/id")).is_err());
+        assert_eq!(
+            play_body("", Some("spotify:artist:abc")).unwrap(),
+            r#"{"context_uri":"spotify:artist:abc"}"#
+        );
+        for bad in ["spotify:artist:a\"b", "spotify:playlist:abc", "abc"] {
+            assert!(play_body("", Some(bad)).is_err());
+        }
     }
     #[test]
     fn playlist_covers() {

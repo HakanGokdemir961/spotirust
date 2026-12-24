@@ -32,6 +32,18 @@ cargo build --release --locked
 - Yalnızca arayüz çizimi ve gezinme: `cargo test --locked render_and_navigate_offscreen`
 - Gerçek Spotify masaüstü oturumu (müzik açık olmalı): `cargo test --locked desktop_session_read_only -- --ignored --nocapture`
 
+Jam sunucusu (Node gerekir, `jam-sunucu` içinde):
+
+- Yerelde çalıştır: `npx wrangler dev`, sonra dene: `node deneme.mjs ws://127.0.0.1:8787`
+- Uygulamayla birlikte: `SPOTIRUST_JAM_SERVER=ws://127.0.0.1:8787` ile `cargo test two_apps_meet -- --ignored`
+- Yayın derlemesinde `SPOTIRUST_JAM_SERVER` sunucunun `wss://` adresi, `SPOTIRUST_CLIENT_ID` herkese açık Client ID olmalı.
+
+Android uygulaması (Flutter gerekir, `mobile` içinde):
+
+- `flutter analyze` ve `flutter test`
+- `flutter build apk --release --target-platform android-arm,android-arm64 --dart-define=SPOTIRUST_CLIENT_ID=<kimlik>`
+- İmza anahtarı `mobile/android/spotirust.jks` ve `key.properties` repoya girmez. Kaybolursa kurulu uygulama güncellenemez.
+
 ## Kod haritası
 
 | Dosya | Görev |
@@ -44,6 +56,9 @@ cargo build --release --locked
 | `src/engine.rs`, `src/install.rs` | Soloist işlemi, anahtarı ve indirilmesi |
 | `src/spectrum.rs` | Ses bantlarının ölçülmesi |
 | `src/ui.rs`, `src/ui/` | Pencere olayları, yerleşim, mini oynatıcı ve temalar |
+| `src/ui/follow.rs` | Soloist'te liste bitince çalacak şarkılar |
+| `src/ui/jam.rs`, `jam-sunucu/` | Jam istemcisi ve sunucusu |
+| `mobile/` | Flutter ile Android uygulaması |
 | `src/draw.rs`, `src/theme.rs` | Çizim katmanı ve tema |
 
 Arayüz ayrıntıları `src/ui/README.md` içindedir.

@@ -12,6 +12,7 @@ use windows_sys::Win32::{
 };
 
 mod editor;
+mod follow;
 mod jam;
 mod jog;
 mod keyboard;
@@ -253,6 +254,7 @@ struct App {
     track_covers: PlaylistCovers,
     artist_profiles: std::collections::HashMap<(String, String), Option<Item>>,
     similar: similar::Similar,
+    follow: follow::Follow,
     artist_pending: bool,
     artist_retry: std::collections::HashMap<(String, String), Instant>,
     view: View,
@@ -292,8 +294,7 @@ struct App {
     editor: editor::Editor,
     offline: offline::Library,
     pick_file: Option<bool>,
-    /// The Jam menu opens once the STATE borrow ends.
-    jam: bool,
+    jam: jam::Jam,
     picker: Option<usize>,
 }
 impl App {
@@ -339,6 +340,7 @@ impl App {
             queue: Default::default(),
             artist_profiles: Default::default(),
             similar: Default::default(),
+            follow: Default::default(),
             artist_pending: false,
             artist_retry: Default::default(),
             view: View::Discover,
@@ -379,7 +381,7 @@ impl App {
             editor: Default::default(),
             offline: Default::default(),
             pick_file: None,
-            jam: false,
+            jam: Default::default(),
             picker: None,
         }
     }
@@ -387,6 +389,10 @@ impl App {
         self.notice = Some((msg.into(), Instant::now() + Duration::from_secs(5)));
     }
     fn send(&mut self, cmd: Command) -> bool {
+        if self.jam.blocks(&cmd) {
+            self.tell("Jam’de müziği başlatan kişi yönetiyor. Şarkı önermek için sıraya ekle.");
+            return false;
+        }
         if matches!(
             cmd,
             Command::Play(_)
@@ -407,6 +413,7 @@ impl App {
         if self.offline.active() && self.local_command(&cmd) {
             return true;
         }
+        self.follow_command(&cmd);
         if matches!(
             cmd,
             Command::Play(_) | Command::PlayInList(..) | Command::Next | Command::Previous
@@ -758,9 +765,14 @@ impl App {
         while let Ok(event) = self.solo.rx.try_recv() {
             dirty = true;
             match event {
-                Event::Queue(_) if self.offline.active() => continue,
-                Event::Queue(items) => self.queue.update(items),
+                Event::Queue(..) if self.offline.active() => continue,
+                Event::Queue(mut items, own) => {
+                    self.follow_queue(&mut items, own);
+                    self.queue.update(items)
+                }
+                Event::Queued if self.follow.quiet() => {}
                 Event::Queued => self.queued(),
+                Event::QueueRejected if self.follow.quiet() => self.follow.refused(),
                 Event::QueueRejected => {
                     self.tell("Şarkı sıraya eklenemedi. Önce Spotirust’ta bir şarkı başlat.")
                 }
@@ -775,6 +787,7 @@ impl App {
                 Event::Mode(mode) => {
                     if self.solo.mode != mode {
                         self.queue = Default::default();
+                        self.follow = Default::default();
                         if (!mode.paired() || !self.solo.mode.paired()) && !self.offline.active() {
                             self.player = None;
                             if !self.connected {
@@ -786,10 +799,6 @@ impl App {
                         self.solo.mode = mode;
                         self.solo.problem.clear();
                         self.notice = None;
-                        if mode == Mode::Pairing && matches!(self.view, View::Home | View::Discover)
-                        {
-                            self.navigate(View::Soloist, 0)
-                        }
                         if mode == Mode::Off {
                             self.installed_digest = None;
                             self.solo.path = None
@@ -806,6 +815,7 @@ impl App {
                     }
                     if let Some(player) = &p {
                         self.observe_playlist(player);
+                        self.follow_song(player);
                         if self.history.first() != Some(&player.item) {
                             self.history.retain(|i| i != &player.item);
                             self.history.insert(0, player.item.clone());
@@ -1103,14 +1113,8 @@ impl App {
                     self.disconnect();
                     self.tell("Spotify izni sona erdi. Hesabını yeniden bağla.");
                 }
-                Ok(Reply::NoAccount) => {
-                    if matches!(self.view, View::Home | View::Discover)
-                        && !self.solo.enabled()
-                        && self.player.is_none()
-                    {
-                        self.navigate(View::Account, 0);
-                    }
-                }
+                // The app always opens on the home page, which tells what to do.
+                Ok(Reply::NoAccount) => {}
                 Ok(Reply::Offline(name)) => {
                     self.profile = name;
                     self.retry_at = Some(now + Duration::from_secs(30));
@@ -1371,6 +1375,8 @@ impl App {
         self.fetch_recent_info();
         self.fetch_artist_profile(now);
         dirty |= self.fetch_similar();
+        dirty |= self.follow_tick(now);
+        dirty |= self.jam_tick(now);
         if !self.restoring && self.retry_at.is_some_and(|t| now >= t) {
             self.restoring = self.send(Command::Restore);
             dirty = true;
@@ -1448,6 +1454,7 @@ impl App {
         };
         // Links play music and only do so after Enter.
         let link = text.contains("://") || text.starts_with("spotify:");
+        let link = link || jam::looks_like_code(&text);
         if *q == text || link || text.chars().count() == 1 {
             return;
         }
@@ -1618,7 +1625,7 @@ impl App {
                 self.queue.due = None;
             }
             Action::QueuePanel => {}
-            Action::Jam => self.jam = true,
+            Action::Jam => self.jam.menu = true,
             Action::Send(Command::RemoveTrack { playlist, uri }) => {
                 if !self.connected
                     || !matches!(&self.view, View::Playlist(list) if list.uri==playlist)
@@ -2469,7 +2476,7 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 app.click(point);
                 confirm = app.confirm.take();
                 files = app.pick_file.take();
-                jam = std::mem::take(&mut app.jam);
+                jam = std::mem::take(&mut app.jam.menu);
                 picker = app.picker.take().map(|i| (i, app.theme));
             }
             WM_MOUSEWHEEL

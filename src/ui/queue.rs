@@ -68,7 +68,9 @@ impl App {
         self.tell("Şarkı sıraya eklendi.");
     }
     pub(super) fn enqueue(&mut self, uri: String) {
-        if self.offline.active() {
+        if self.jam.guest() {
+            self.add_to_jam(&uri);
+        } else if self.offline.active() {
             self.tell("Yerel dosya çalıyor. Önce İndirilenler’den Spotify’a dön.");
         } else if self.solo.mode == Mode::Ready {
             self.tell("Sıraya eklemek için önce Spotirust’ta bir şarkı başlat.");
@@ -86,7 +88,7 @@ impl App {
         }
     }
     pub(super) fn poll_queue(&mut self, now: Instant) -> bool {
-        if !(self.mini || self.queue.open)
+        if !(self.mini || self.queue.open || self.follow_waits())
             || !self.queue_available()
             || self.login
             || self.restoring

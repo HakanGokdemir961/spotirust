@@ -8,7 +8,7 @@ const SHOWN: usize = 10;
 const SEEDS: usize = 3;
 
 #[derive(Clone, Debug, PartialEq)]
-enum Step {
+pub(super) enum Step {
     /// Reads the genres of one artist.
     Genres(String),
     Genre(String, u32),
@@ -16,7 +16,7 @@ enum Step {
     Artist(String, String, u32),
 }
 impl Step {
-    fn command(&self) -> Command {
+    pub(super) fn command(&self) -> Command {
         let quoted = |s: &str| s.replace('"', " ");
         match self {
             Self::Genres(id) => Command::Genres(id.clone()),
@@ -30,18 +30,18 @@ impl Step {
     }
 }
 #[derive(Default)]
-struct Suggestions {
-    round: u32,
-    steps: VecDeque<Step>,
+pub(super) struct Suggestions {
+    pub(super) round: u32,
+    pub(super) steps: VecDeque<Step>,
     /// Genres in the order they were read, with the number of artists.
     genres: Vec<(String, usize)>,
     by_genre: Vec<Item>,
     by_artist: Vec<Item>,
-    searching: bool,
-    failed: bool,
+    pub(super) searching: bool,
+    pub(super) failed: bool,
     /// Genre whose songs are among those shown.
     label: String,
-    shown: Vec<Item>,
+    pub(super) shown: Vec<Item>,
     seen: HashSet<String>,
 }
 #[derive(Default)]
@@ -65,7 +65,7 @@ impl Similar {
 }
 
 /// Artists of the playlist, the most frequent first.
-fn seeds(items: &[Item]) -> Vec<(String, String)> {
+pub(super) fn seeds(items: &[Item]) -> Vec<(String, String)> {
     let mut order = Vec::<(&(String, String), usize)>::new();
     let mut place = HashMap::new();
     for artist in items.iter().flat_map(|i| &i.artists) {
@@ -95,7 +95,32 @@ fn same_song(item: &Item) -> (String, String) {
     (title.trim().to_lowercase(), artist.to_lowercase())
 }
 impl Suggestions {
-    fn start(&mut self, artists: &[(String, String)]) {
+    /// An empty set that still avoids the songs suggested before.
+    pub(super) fn fresh(&mut self) -> Self {
+        Self {
+            seen: std::mem::take(&mut self.seen),
+            ..Default::default()
+        }
+    }
+    pub(super) fn answer(&mut self, step: &Step, outcome: Result<Reply>) {
+        match outcome {
+            Ok(Reply::Genres(names)) => {
+                for name in names {
+                    match self.genres.iter_mut().find(|(n, _)| *n == name) {
+                        Some((_, count)) => *count += 1,
+                        None => self.genres.push((name, 1)),
+                    }
+                }
+            }
+            Ok(Reply::Page(page)) => self.found(step, page.items),
+            _ if matches!(step, Step::Genres(_)) => {}
+            _ => {
+                self.failed = true;
+                self.steps.clear();
+            }
+        }
+    }
+    pub(super) fn start(&mut self, artists: &[(String, String)]) {
         self.genres.clear();
         self.by_genre.clear();
         self.by_artist.clear();
@@ -118,7 +143,7 @@ impl Suggestions {
             .take(SEEDS)
     }
     /// Searches to make once the genres are known.
-    fn plan(&mut self, artists: &[(String, String)]) {
+    pub(super) fn plan(&mut self, artists: &[(String, String)]) {
         self.genres.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
         let groups = artists.len().div_ceil(SEEDS).max(1) as u32;
         let mut steps: VecDeque<_> = self
@@ -145,7 +170,7 @@ impl Suggestions {
         }
     }
     /// Takes songs of the genre and of the artists in turn.
-    fn finish(&mut self, list: &[Item]) {
+    pub(super) fn finish(&mut self, list: &[Item]) {
         self.searching = false;
         let mut songs: HashSet<_> = list.iter().map(same_song).collect();
         let uris: HashSet<_> = list.iter().map(|i| i.uri.as_str()).collect();
@@ -258,27 +283,12 @@ impl App {
             .asked
             .take_if(|(_, step)| step.command() == *cmd)
         else {
-            return;
+            return self.follow_reply(cmd, outcome);
         };
         let Some(entry) = self.similar.lists.get_mut(&id) else {
             return;
         };
-        match outcome {
-            Ok(Reply::Genres(names)) => {
-                for name in names {
-                    match entry.genres.iter_mut().find(|(n, _)| *n == name) {
-                        Some((_, count)) => *count += 1,
-                        None => entry.genres.push((name, 1)),
-                    }
-                }
-            }
-            Ok(Reply::Page(page)) => entry.found(&step, page.items),
-            _ if matches!(step, Step::Genres(_)) => {}
-            _ => {
-                entry.failed = true;
-                entry.steps.clear();
-            }
-        }
+        entry.answer(&step, outcome);
         if matches!(step, Step::Genres(_)) && entry.steps.is_empty() {
             // The list may have been left meanwhile; its artists come back with it.
             if matches!(&self.view, View::Playlist(list) if list.uri == id) {

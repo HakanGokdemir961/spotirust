@@ -1524,6 +1524,16 @@ impl App {
                     true,
                     Action::Send(Command::Play(item.uri)),
                 );
+            } else {
+                // Shuffle stays as it is: on for random songs, off to start
+                // with the most popular ones.
+                self.button(
+                    c,
+                    Rect(X + width - 112, 103, 112, 40),
+                    "▶  Çal",
+                    true,
+                    Action::Send(Command::PlayInList(item.uri, String::new())),
+                );
             }
             top = 182;
         }
@@ -1954,7 +1964,7 @@ impl App {
         c.round(Rect(x + 1, y + 1, width - 2, height - 2), 14, PANEL);
         c.text(
             Rect(x + 18, y + 8, width - 135, 36),
-            "Sıradaki şarkılar",
+            self.jam.heading().as_deref().unwrap_or("Sıradaki şarkılar"),
             18,
             700,
             INK,
@@ -1966,7 +1976,7 @@ impl App {
             c,
             Rect(x + width - 107, y + 10, 56, 30),
             "Jam",
-            false,
+            self.jam.active(),
             Action::Jam,
         );
         c.fill(Rect(x + 15, y + 51, width - 30, 1), LINE);

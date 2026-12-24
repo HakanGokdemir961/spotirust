@@ -261,7 +261,8 @@ pub enum Update {
     Queued,
     QueueRejected,
     QueueUnavailable,
-    Queue(Vec<Item>),
+    /// Upcoming songs and how many come before Spotify's own picks.
+    Queue(Vec<Item>, usize),
     Auth(bool, bool),
     Playback(Option<Box<Player>>, bool),
     Changed,
@@ -301,14 +302,19 @@ pub fn parse(line: &HSTRING) -> Result<Update> {
         "queue_changed" => {
             let upcoming = data.GetNamedArray(&"upcoming".into())?;
             let mut items = Vec::new();
+            let mut own = None;
             for i in 0..upcoming.Size()? {
                 if let Ok(row) = upcoming.GetObjectAt(i) {
                     if let Some(player) = song(&row) {
+                        if text(&row, "source") == "autoplay" {
+                            own.get_or_insert(items.len());
+                        }
                         items.push(player.item);
                     }
                 }
             }
-            Update::Queue(items)
+            let own = own.unwrap_or(items.len());
+            Update::Queue(items, own)
         }
         "auth_state" => Update::Auth(data.GetNamedBoolean(&"logged_in".into())?, active()),
         "playback_state" => Update::Playback(song(&data).map(Box::new), active()),
@@ -367,9 +373,9 @@ mod tests {
         );
         let msg = r#"{"type":"queue_changed","previous":[{}],"upcoming":[
             {"item":{"uri":"spotify:track:a","decorations":{"identity":{"name":"Ada"}}}},
-            {"item":{"uri":"spotify:track:b","decorations":{"identity":{"name":"Deniz"}}}}
+            {"source":"autoplay","item":{"uri":"spotify:track:b","decorations":{"identity":{"name":"Deniz"}}}}
         ]}"#;
-        let Update::Queue(items) = parse(&msg.into()).unwrap() else {
+        let Update::Queue(items, 1) = parse(&msg.into()).unwrap() else {
             panic!()
         };
         assert_eq!(items[0].title, "Ada");

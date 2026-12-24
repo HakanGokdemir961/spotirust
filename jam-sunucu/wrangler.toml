@@ -1,0 +1,12 @@
+name = "spotirust-jam"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[[durable_objects.bindings]]
+name = "ODALAR"
+class_name = "Oda"
+
+# Ücretsiz planda yalnızca SQLite kullanan nesneler açılabilir.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Oda"]

@@ -1,6 +1,6 @@
 [package]
 name = "spotirust"
-version = "0.7.2"
+version = "0.8.0"
 edition = "2021"
 publish = false
 description = "Native Rust controller and library browser for Spotify on Windows"
@@ -18,7 +18,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_SystemInformation", "Win32_Security_Cryptography",
     "Win32_Security_Credentials", "Win32_System_JobObjects", "Win32_System_Threading",
-    "Win32_UI_Controls_Dialogs", "Win32_System_Com", "Win32_Graphics_Gdi", "Win32_Graphics_GdiPlus", "Win32_System_LibraryLoader",
+    "Win32_UI_Controls_Dialogs", "Win32_System_Com", "Win32_Graphics_Gdi", "Win32_Graphics_GdiPlus", "Win32_System_LibraryLoader", "Win32_System_DataExchange", "Win32_System_Memory",
     "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemServices",
     "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm"
 ] }
