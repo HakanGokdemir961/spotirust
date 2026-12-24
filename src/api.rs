@@ -113,7 +113,13 @@ fn cover_url(url: &str) -> bool {
             .iter()
             .any(|suffix| host.ends_with(suffix))
 }
+/// Lists show small covers. The full size would take longer to download and
+/// decode than to look at.
 fn image_url(row: &Json) -> String {
+    sized_image(row, 300)
+}
+/// The smallest picture that is at least `enough` pixels wide, or the largest.
+fn sized_image(row: &Json, enough: u32) -> String {
     let Ok(images) = row.GetNamedArray(&"images".into()) else {
         return String::new();
     };
@@ -121,10 +127,13 @@ fn image_url(row: &Json) -> String {
         .filter_map(|i| images.GetObjectAt(i).ok().map(|img| (i, img)))
         .filter(|(_, img)| cover_url(&string(img, "url")))
         .max_by_key(|(i, img)| {
-            (
-                number(img, "width").max(number(img, "height")),
-                std::cmp::Reverse(*i),
-            )
+            let size = number(img, "width").max(number(img, "height"));
+            let rank = if size >= enough {
+                u32::MAX - size
+            } else {
+                size
+            };
+            (size >= enough, rank, std::cmp::Reverse(*i))
         })
         .map(|(_, img)| string(&img, "url"))
         .unwrap_or_default()
@@ -732,13 +741,17 @@ impl Web {
         let Some(obj) = self.api("GET", "/me/player", None)? else {
             return Ok(None);
         };
-        let Some(item) = obj
+        let Some((row, mut item)) = obj
             .GetNamedObject(&"item".into())
             .ok()
-            .and_then(|v| track(&v))
+            .and_then(|v| track(&v).map(|item| (v, item)))
         else {
             return Ok(None);
         };
+        // The current song is also shown large.
+        if let Ok(album) = row.GetNamedObject(&"album".into()) {
+            item.art = sized_image(&album, u32::MAX);
+        }
         let device = obj.GetNamedObject(&"device".into())?;
         let volume = if device
             .GetNamedBoolean(&"supports_volume".into())
@@ -1455,7 +1468,7 @@ mod tests {
             {"id":"d","images":[{"url":"https://image-cdn-ak.spotifycdn.com/image/custom","width":null}]}
         ]}"#.into()).unwrap();
         let p = page(&data, &View::Lists).unwrap();
-        assert_eq!(p.items[0].art, "https://i.scdn.co/image/big");
+        assert_eq!(p.items[0].art, "https://mosaic.scdn.co/300/abc");
         assert!(p.items[1].art.is_empty() && p.items[2].art.is_empty());
         assert!(p.items[3].art.ends_with("/custom"));
         assert!(!cover_url("https://i.scdn.co.example.org/image/a"));

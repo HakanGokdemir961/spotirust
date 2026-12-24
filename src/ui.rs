@@ -18,6 +18,7 @@ mod layout;
 mod offline;
 mod queue;
 mod radio;
+mod scroll;
 mod system;
 pub(crate) use system::{update_in_place, UPDATE};
 mod volume;
@@ -103,6 +104,14 @@ impl PlaylistCovers {
             self.request(&item.art);
         }
     }
+    /// Forgets old covers, but never those that are about to be shown.
+    fn trim(&mut self, keep: &[Item]) {
+        if self.queued.len() > 300 {
+            let wanted = |url: &String| keep.iter().any(|i| &i.art == url);
+            self.images.retain(|url, _| wanted(url));
+            self.queued.retain(wanted);
+        }
+    }
     fn request(&mut self, url: &str) {
         if url.is_empty() || self.images.contains_key(url) || !self.queued.insert(url.into()) {
             return;
@@ -149,9 +158,8 @@ struct Shelf {
     loading: bool,
     more: bool,
     failed: bool,
-    scroll: usize,
-    pending: usize,
-    capacity: usize,
+    scroll: scroll::Scroll,
+    capacity: f32,
     folded: bool,
     compact: bool,
 }
@@ -246,9 +254,11 @@ struct App {
     columns: usize,
     more: bool,
     offset: u32,
-    scroll: usize,
-    scroll_pending: usize,
-    capacity: usize,
+    scroll: scroll::Scroll,
+    /// Rows that fit on the screen.
+    capacity: f32,
+    /// Area and offset of the list being drawn, for its click targets.
+    clip: Option<(Rect, i32)>,
     loading: bool,
     notice: Option<(String, Instant)>,
     mini: bool,
@@ -329,9 +339,9 @@ impl App {
             columns: 1,
             more: false,
             offset: 0,
-            scroll: 0,
-            scroll_pending: 0,
-            capacity: 0,
+            scroll: Default::default(),
+            capacity: 0.,
+            clip: None,
             loading: false,
             notice: None,
             mini: false,
@@ -554,12 +564,11 @@ impl App {
             });
         }
         self.shelf.prioritize();
-        self.shelf.scroll = 0;
-        self.shelf.pending = 0;
+        self.shelf.scroll.set(0);
         self.show_tracks = false;
         if self.view == View::Lists {
             self.items.clone_from(&self.shelf.lists);
-            self.scroll = 0;
+            self.scroll.set(0);
         }
         if self.connected {
             self.send(Command::Remember(id));
@@ -601,19 +610,13 @@ impl App {
             }
         }
     }
-    fn scroll_shelf(&mut self, steps: isize) {
+    fn scroll_shelf(&mut self, rows: f32) {
         if self.shelf.folded {
             return;
         }
-        let end = self.shelf.lists.len().saturating_sub(self.shelf.capacity);
-        let desired = self.shelf.scroll.saturating_add_signed(steps);
-        self.shelf.scroll = desired.min(end);
-        self.shelf.pending = if self.shelf.more {
-            desired.saturating_sub(end)
-        } else {
-            0
-        };
-        if steps > 0 && self.shelf.more && self.shelf.scroll + 1 >= end {
+        let end = (self.shelf.lists.len() as f32 - self.shelf.capacity).max(0.);
+        self.shelf.scroll.push(rows, end, self.shelf.more);
+        if rows > 0. && self.shelf.more && self.shelf.scroll.to + self.shelf.capacity >= end {
             self.fetch_shelf(self.shelf.offset + LIMIT);
         }
     }
@@ -634,9 +637,8 @@ impl App {
         self.more = false;
         self.offset = offset;
         self.playlist_next = offset;
-        self.scroll = 0;
-        self.scroll_pending = 0;
-        self.capacity = 0;
+        self.scroll.set(0);
+        self.capacity = 0.;
         self.view = view;
         if self.view == View::Downloads {
             self.scan_files()
@@ -682,7 +684,8 @@ impl App {
             }
         }
     }
-    fn scroll_rows(&mut self, steps: isize) {
+    /// Last scroll position of the open list.
+    fn scroll_end(&self) -> f32 {
         let count = if self.view == View::Discover {
             self.home_rows
         } else if self.view == View::Home {
@@ -690,15 +693,13 @@ impl App {
         } else {
             self.items.len().div_ceil(self.columns)
         };
-        let end = count.saturating_sub(self.capacity);
-        let desired = self.scroll.saturating_add_signed(steps);
-        self.scroll = desired.min(end);
-        self.scroll_pending = if self.more {
-            desired.saturating_sub(end)
-        } else {
-            0
-        };
-        if steps > 0 && self.scroll + 1 >= end {
+        (count as f32 - self.capacity).max(0.)
+    }
+    fn scroll_rows(&mut self, rows: f32) {
+        let end = self.scroll_end();
+        self.scroll.push(rows, end, self.more);
+        // Ask for the next page one screen before the list runs out.
+        if rows > 0. && self.scroll.to + self.capacity >= end {
             self.load_more();
         }
     }
@@ -978,7 +979,8 @@ impl App {
                             self.covers.load(&page.items, n == 0);
                             self.shelf.add_lists(&page.items);
                             self.shelf.more = page.more;
-                            self.shelf.scroll += std::mem::take(&mut self.shelf.pending);
+                            let end = self.shelf.lists.len() as f32 - self.shelf.capacity;
+                            self.shelf.scroll.loaded(end.max(0.));
                             if self.view != View::Lists {
                                 continue;
                             }
@@ -987,7 +989,7 @@ impl App {
                             }
                         } else {
                             self.shelf.failed = true;
-                            self.shelf.pending = 0;
+                            self.shelf.scroll.pending = 0.;
                             self.shelf.offset = n.saturating_sub(LIMIT);
                         }
                     } else {
@@ -1043,13 +1045,8 @@ impl App {
                         self.items.extend(p.items);
                     }
                     self.more = p.more;
-                    self.scroll += std::mem::take(&mut self.scroll_pending);
-                    self.scroll = self.scroll.min(
-                        self.items
-                            .len()
-                            .div_ceil(self.columns)
-                            .saturating_sub(self.capacity),
-                    );
+                    let end = self.scroll_end();
+                    self.scroll.loaded(end);
                 }
                 Ok(Reply::AccessDenied { registration }) => {
                     self.disconnect();
@@ -1150,9 +1147,8 @@ impl App {
                             self.playlist_next = self
                                 .playlist_next
                                 .saturating_sub((before - self.items.len()) as u32);
-                            self.scroll = self
-                                .scroll
-                                .min(self.items.len().saturating_sub(self.capacity));
+                            let end = self.scroll_end();
+                            self.scroll.clamp(end);
                         }
                         self.tell("Şarkı çalma listesinden kaldırıldı.");
                     }
@@ -1269,7 +1265,7 @@ impl App {
                     }
                     if matches!(&cmd, Command::Browse(v,_) if *v!=View::Lists) && self.offset > 0 {
                         self.offset -= LIMIT;
-                        self.scroll_pending = 0;
+                        self.scroll.pending = 0.;
                     }
                     if matches!(&cmd,Command::Play(uri) if self.pending_shuffle.as_ref().is_some_and(|(target,_)|target==uri))
                     {
@@ -1299,15 +1295,15 @@ impl App {
             && !self.shelf.folded
             && !self.shelf.failed
             && self.shelf.more
-            && self.shelf.capacity >= self.shelf.lists.len()
+            && self.shelf.capacity >= self.shelf.lists.len() as f32
         {
             self.fetch_shelf(self.shelf.offset + LIMIT);
         }
         if !self.mini
-            && self.capacity > 0
+            && self.capacity > 0.
             && self.more
             && !self.loading
-            && self.items.len() <= self.columns * self.capacity
+            && self.scroll_end() <= self.scroll.to
             && self.notice.is_none()
         {
             self.load_more();
@@ -1525,7 +1521,7 @@ impl App {
             }
             Action::ToggleQueue => {
                 self.queue.open = !self.queue.open;
-                self.queue.scroll = 0;
+                self.queue.scroll.set(0);
                 self.queue.due = None;
             }
             Action::QueuePanel => {}
@@ -1616,7 +1612,7 @@ impl App {
             }
             Action::ToggleHistory => {
                 self.show_tracks = !self.show_tracks;
-                self.scroll = 0;
+                self.scroll.set(0);
             }
             Action::Fold => self.shelf.folded = !self.shelf.folded,
             Action::Compact => self.shelf.compact = !self.shelf.compact,
@@ -1637,8 +1633,8 @@ impl App {
                 }
             }
             Action::Grid(grid) => {
-                self.scroll_pending = 0;
-                self.scroll *= self.columns;
+                let first = self.scroll.at * self.columns as f32;
+                self.scroll.set(first.round() as usize);
                 self.columns = 1;
                 self.grid = grid;
             }
@@ -2151,7 +2147,13 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_PAINT => {
                 let mut ps = PAINTSTRUCT::default();
                 let dc = BeginPaint(window, &mut ps);
-                Canvas::paint(dc, pw, ph, res, |c| {
+                let dirty = Rect(
+                    ps.rcPaint.left,
+                    ps.rcPaint.top,
+                    ps.rcPaint.right - ps.rcPaint.left,
+                    ps.rcPaint.bottom - ps.rcPaint.top,
+                );
+                Canvas::paint(dc, pw, ph, dirty, res, |c| {
                     c.scale = scale;
                     app.layout(c, w, h);
                 });
@@ -2355,8 +2357,9 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_MOUSEWHEEL
                 if !app.mini && app.queue.open && queue::panel_rect(w, h).contains(app.mouse) =>
             {
-                let direction = -((wp >> 16) as i16 as isize).signum();
-                app.queue.scroll = app.queue.scroll.saturating_add_signed(direction);
+                let end = app.queue.end;
+                app.queue.scroll.push(scroll::wheel(wp, 1.), end, false);
+                return Some(0);
             }
             WM_MOUSEWHEEL
                 if app.mini && matches!(app.hit(app.mouse), Some((_, Action::Transparency))) =>
@@ -2373,13 +2376,14 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 app.wheel_volume(((wp >> 16) as i16).signum() as i32);
             }
             WM_MOUSEWHEEL => {
-                let direction = -((wp >> 16) as i16 as isize).signum();
                 if app.mouse.0 >= 0 && app.mouse.0 < layout::SIDE && app.mouse.1 < h - 98 {
-                    app.scroll_shelf(direction * 2);
+                    app.scroll_shelf(scroll::wheel(wp, 2.));
                 } else {
-                    let steps = direction * if app.columns > 1 { 1 } else { 2 };
-                    app.scroll_rows(steps);
+                    let rows = if app.columns > 1 { 1. } else { 2. };
+                    app.scroll_rows(scroll::wheel(wp, rows));
                 }
+                // The message loop draws the movement.
+                return Some(0);
             }
             WM_SIZE => {
                 if w == 0 {
@@ -2553,6 +2557,37 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     handled.unwrap_or_else(|| DefWindowProcW(window, msg, wp, lp))
 }
 
+/// Draws the next frame of a scrolling list. Returns false when nothing moves.
+unsafe fn scroll_step(window: HWND) -> bool {
+    let areas = STATE.with(|cell| {
+        let mut state = cell.try_borrow_mut().ok()?;
+        let (app, _) = state.as_mut()?;
+        if !app.scrolling() || IsIconic(window) != 0 {
+            return None;
+        }
+        let scale = window_scale(window, false);
+        let (w, h) = size(window);
+        let areas = app.scroll_frame(Instant::now(), scale.logical(w), scale.logical(h));
+        Some(areas.into_iter().map(|r| scale.rect(r)).collect::<Vec<_>>())
+    });
+    let Some(areas) = areas else {
+        return false;
+    };
+    for Rect(x, y, w, h) in areas {
+        let area = RECT {
+            left: x,
+            top: y,
+            right: x + w,
+            bottom: y + h,
+        };
+        RedrawWindow(window, &area, null_mut(), RDW_INVALIDATE | RDW_UPDATENOW);
+    }
+    if DwmFlush() < 0 {
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    true
+}
+
 pub fn run() {
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -2661,11 +2696,23 @@ pub fn run() {
         app.system.start();
         app.restoring = app.send(Command::Restore);
         STATE.with(|s| s.replace(Some((app, res))));
-        SetTimer(hwnd, 1, 200, None);
+        SetTimer(hwnd, 1, 100, None);
         SetTimer(hwnd, 5, 50, None);
         ShowWindow(hwnd, SW_SHOWNORMAL);
         let mut message = MSG::default();
-        while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+        loop {
+            if PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) == 0 {
+                // Lists move only after waiting messages, once per screen refresh.
+                if scroll_step(hwnd) {
+                    continue;
+                }
+                if GetMessageW(&mut message, null_mut(), 0, 0) <= 0 {
+                    break;
+                }
+            }
+            if message.message == WM_QUIT {
+                break;
+            }
             if (message.hwnd == edit || message.hwnd == desc)
                 && message.message == WM_KEYDOWN
                 && keyboard::handle(hwnd, message.hwnd, message.wParam as u16)
@@ -3114,9 +3161,9 @@ mod tests {
         }
         p.context = "spotify:playlist:4".into();
         app.observe_playlist(&p);
-        app.shelf.scroll = 2;
+        app.shelf.scroll.set(2);
         app.observe_playlist(&p);
-        assert_eq!(app.shelf.scroll, 2);
+        assert_eq!(app.shelf.scroll.at, 2.);
         assert_eq!(app.shelf.recent, ["4", "9", "8", "7", "6", "5", "3", "2"]);
         assert_eq!(app.shelf.lists[0].uri, "4");
         app.shelf.add_lists(&[Item {
@@ -3159,7 +3206,7 @@ mod tests {
         };
         respond(0, true);
         app.tick();
-        app.shelf.capacity = 4;
+        app.shelf.capacity = 4.;
         app.navigate(View::Playlist(app.shelf.lists[2].clone()), 0);
         let cmd = commands.try_recv().unwrap();
         let song = Item {
@@ -3178,11 +3225,11 @@ mod tests {
             ))
             .unwrap();
         app.tick();
-        app.scroll_shelf(8);
+        app.scroll_shelf(8.);
         respond(LIMIT, false);
         app.tick();
         assert_eq!(app.items, vec![song]);
-        assert_eq!(app.shelf.scroll, 8);
+        assert_eq!(app.shelf.scroll.to, 8.);
         assert_eq!(app.shelf.lists.len(), 20);
         app.navigate(View::Lists, 0);
         assert_eq!(app.items, app.shelf.lists);
@@ -3217,11 +3264,11 @@ mod tests {
                 .unwrap();
             app.tick();
             app.columns = columns;
-            app.capacity = 2;
+            app.capacity = 2.;
             let end = app.items.len().div_ceil(columns) - 2;
-            app.scroll = end;
-            app.scroll_rows(1);
-            app.scroll_rows(1);
+            app.scroll.set(end);
+            app.scroll_rows(1.);
+            app.scroll_rows(1.);
             let second = rx.try_recv().unwrap();
             assert!(matches!(second, Command::Browse(View::Lists, LIMIT)));
             assert!(rx.try_recv().is_err());
@@ -3230,13 +3277,13 @@ mod tests {
                 .send((true, second, Ok(page(LIMIT, false)), true))
                 .unwrap();
             app.tick();
-            assert_eq!(app.scroll, end + 1);
+            assert_eq!(app.scroll.to, end as f32 + 1.);
             assert_eq!(app.items.len(), 20);
             assert_eq!(app.items[10].uri, "10");
-            app.scroll_rows(-100);
-            assert_eq!(app.scroll, 0);
+            app.scroll_rows(-100.);
+            assert_eq!(app.scroll.to, 0.);
             assert_eq!(app.items[0].uri, "0");
-            app.scroll_rows(100);
+            app.scroll_rows(100.);
             assert!(rx.try_recv().is_err());
         }
     }
@@ -3400,7 +3447,9 @@ mod tests {
                 ..Default::default()
             });
             let mut frame = |app: &mut App, name: &str, w: i32, h: i32| {
-                Canvas::paint(dc, w, h, &mut res, |c| app.layout(c, w, h));
+                Canvas::paint(dc, w, h, Rect(0, 0, w, h), &mut res, |c| {
+                    app.layout(c, w, h)
+                });
                 GdiFlush();
                 let data = std::slice::from_raw_parts(bits.cast::<u8>(), 1044 * 697 * 4);
                 if let Some(dir) = std::env::var_os("SPOTIRUST_GALLERY") {
@@ -3530,6 +3579,97 @@ mod tests {
             ReleaseDC(null_mut(), screen);
         }
     }
+    /// Prints how long one frame of a scrolled list takes with real cover sizes.
+    #[test]
+    #[ignore = "Timing report, run in release mode"]
+    fn scroll_frame_cost() {
+        unsafe {
+            let mut token = 0;
+            let config = GdiplusStartupInput {
+                GdiplusVersion: 1,
+                ..Default::default()
+            };
+            assert_eq!(GdiplusStartup(&mut token, &config, null_mut()), 0);
+            // Noisy 640x640 pictures compress and decode like album covers.
+            let covers: Vec<Arc<[u8]>> = (0..24u32)
+                .map(|n| {
+                    let mut bmp = vec![0u8; 54 + 640 * 640 * 3];
+                    bmp[..2].copy_from_slice(b"BM");
+                    for (at, v) in [(10, 54u32), (14, 40), (18, 640), (22, 640), (26, 0x180001)] {
+                        bmp[at..at + 4].copy_from_slice(&v.to_le_bytes());
+                    }
+                    let mut seed = n + 1;
+                    for (i, b) in bmp[54..].iter_mut().enumerate() {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        *b = (i / 7680 + n as usize * 9) as u8 ^ (seed >> 28) as u8;
+                    }
+                    jpeg_cover(bmp.into()).unwrap()
+                })
+                .collect();
+            let mut app = App::new(null_mut(), null_mut());
+            let (web, _requests) = mpsc::sync_channel(64);
+            app.web = web;
+            app.connected = true;
+            for (list, art) in [(false, false), (false, true), (true, true)] {
+                app.view = if list { View::Lists } else { View::Liked };
+                app.items = (0..200)
+                    .map(|i| Item {
+                        title: format!("Gece Yolculuğu {i}"),
+                        artist: "Mavi Frekans".into(),
+                        album: "Mavi Saatler".into(),
+                        uri: format!("spotify:track:{i}"),
+                        art: if art {
+                            format!("c{}", i % 24)
+                        } else {
+                            String::new()
+                        },
+                        duration: 200000,
+                        ..Default::default()
+                    })
+                    .collect();
+                for (i, data) in covers.iter().enumerate() {
+                    let url = format!("c{i}");
+                    app.track_covers.images.insert(url.clone(), data.clone());
+                    app.track_covers.queued.insert(url.clone());
+                    app.covers.images.insert(url, data.clone());
+                }
+                app.shelf.lists = app.items.clone();
+                for (dpi, w, h) in [(96, 1044, 697), (120, 1300, 870), (120, 1920, 1009)] {
+                    let screen = GetDC(null_mut());
+                    let dc = CreateCompatibleDC(screen);
+                    let bmp = CreateCompatibleBitmap(screen, w, h);
+                    let old = SelectObject(dc, bmp);
+                    let mut res = Resources::default();
+                    let mut times = Vec::new();
+                    // The part that a scrolling list draws again.
+                    let left = layout::SIDE * dpi / 96;
+                    let column = Rect(left, 0, w - left, h - 98 * dpi / 96);
+                    for i in 0..20 {
+                        app.scroll.at = i as f32 * 0.37;
+                        app.scroll.to = app.scroll.at;
+                        let start = Instant::now();
+                        Canvas::paint(dc, w, h, column, &mut res, |c| {
+                            c.scale = Scale(dpi);
+                            app.layout(c, w * 96 / dpi, h * 96 / dpi)
+                        });
+                        GdiFlush();
+                        times.push(start.elapsed().as_secs_f32() * 1000.);
+                    }
+                    let first = times[0];
+                    times.sort_by(f32::total_cmp);
+                    eprintln!(
+                        "lists={list} covers={art} {w}x{h}@{dpi}: first {first:.1} ms, median {:.1}, max {:.1}",
+                        times[10], times[19]
+                    );
+                    SelectObject(dc, old);
+                    DeleteObject(bmp);
+                    DeleteDC(dc);
+                    ReleaseDC(null_mut(), screen);
+                }
+            }
+            GdiplusShutdown(token);
+        }
+    }
     #[test]
     fn render_and_navigate_offscreen() {
         unsafe {
@@ -3547,7 +3687,9 @@ mod tests {
             let old = SelectObject(dc, bmp);
             let mut app = App::new(null_mut(), null_mut());
             let mut res = Resources::default();
-            Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
+            Canvas::paint(dc, 1044, 697, Rect(0, 0, 1044, 697), &mut res, |c| {
+                app.layout(c, 1044, 697)
+            });
             GdiFlush();
             assert!(matches!(
                 app.hit((35, 122)),
@@ -3573,7 +3715,9 @@ mod tests {
             ));
             app.connected = true;
             app.start_edit(None);
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
             assert!(matches!(app.hit((718, 425)), Some((_, Action::Submit))));
             assert!(matches!(
                 app.hit((355, 340)),
@@ -3581,11 +3725,15 @@ mod tests {
             ));
             app.connected = false;
             app.navigate(View::Settings, 0);
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
             app.click((680, 240));
             assert_eq!(app.theme.2, MiniTheme::Winamp);
             assert_eq!(app.theme.1, MiniTheme::Classic);
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
             if let Some(path) = std::env::var_os("SPOTIRUST_MAIN_BGRA") {
                 GdiFlush();
                 std::fs::write(
@@ -3602,13 +3750,17 @@ mod tests {
             app.click((740, 357));
             assert_eq!(app.theme.0, [BG, GREEN, INK, 4]);
             app.click((745, 96));
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
             assert!(app
                 .targets
                 .iter()
                 .any(|(_, a)| matches!(a, Action::Startup)));
             app.click((550, 96));
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
             app.click((355, 240));
             assert_eq!(app.theme.1, MiniTheme::Spider);
             assert_eq!(app.theme.2, MiniTheme::Winamp);
@@ -3617,7 +3769,9 @@ mod tests {
             app.click((740, 357));
             assert_eq!(app.theme.0, Theme::default().0);
             app.apply_theme(Theme::default());
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
             if let Some(path) = std::env::var_os("SPOTIRUST_THEMES_BGRA") {
                 GdiFlush();
                 std::fs::write(
@@ -3628,7 +3782,9 @@ mod tests {
             }
             app.click((191, 37));
             assert_eq!(app.view, View::Account);
-            Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
+            Canvas::paint(dc, 1044, 697, Rect(0, 0, 1044, 697), &mut res, |c| {
+                app.layout(c, 1044, 697)
+            });
             assert!(matches!(app.hit((370, 275)), Some((_, Action::Submit))));
             app.click((370, 375));
             assert!(app.client_setup);
@@ -3642,7 +3798,9 @@ mod tests {
             app.login = false;
             app.click((802, 44));
             assert_eq!(app.view, View::Soloist);
-            Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
+            Canvas::paint(dc, 1044, 697, Rect(0, 0, 1044, 697), &mut res, |c| {
+                app.layout(c, 1044, 697)
+            });
             GdiFlush();
             assert!(matches!(
                 app.hit((350, 180)),
@@ -3659,7 +3817,9 @@ mod tests {
             app.download = Some(rx);
             tx.send(install::Event::Status("Test".into())).unwrap();
             assert!(app.download_events());
-            Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
+            Canvas::paint(dc, 1044, 697, Rect(0, 0, 1044, 697), &mut res, |c| {
+                app.layout(c, 1044, 697)
+            });
             assert!(app.hit((350, 180)).is_none());
             tx.send(install::Event::Done("soloist.exe".into(), "fixture".into()))
                 .unwrap();
@@ -3683,7 +3843,9 @@ mod tests {
                     View::Search(String::new(), Kind::All),
                 ] {
                     app.navigate(view, 0);
-                    Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+                    Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                        app.layout(c, 874, 590)
+                    });
                     if app.solo.enabled() {
                         assert!(!app.targets.iter().any(|(_,action)|matches!(action,Action::Open(url) if url.starts_with("spotify:"))))
                     }
@@ -3699,7 +3861,9 @@ mod tests {
                 View::Account,
             ] {
                 app.navigate(v, 0);
-                Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+                Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                    app.layout(c, 874, 590)
+                });
                 assert!(!app.targets.is_empty());
             }
             let mut token = 0;
@@ -3743,7 +3907,9 @@ mod tests {
             app.covers.images.insert("profile".into(), Arc::from(cover));
             app.covers.load(&app.items, true);
             app.view = View::Account;
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
             assert_eq!(GetPixel(dc, 191, 37), rgb(0xff0000));
             assert_eq!(GetPixel(dc, 352, 145), rgb(0xff0000));
             assert_ne!(GetPixel(dc, 314, 107), rgb(0xff0000));
@@ -3756,11 +3922,14 @@ mod tests {
             let jpeg = jpeg_cover(Arc::from(cover)).unwrap();
             assert!(jpeg.starts_with(&[255, 216]) && jpeg.len() <= 192 * 1024);
             app.view = View::Lists;
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
             assert_eq!(GetPixel(dc, 314, 119), rgb(0xff0000));
             assert_eq!(GetPixel(dc, 54, 234), rgb(0xff0000));
-            app.scroll_shelf(2);
-            assert_eq!(app.scroll, 0);
+            app.scroll_shelf(2.);
+            app.shelf.scroll.at = app.shelf.scroll.to;
+            assert_eq!(app.scroll.to, 0.);
             let (tx, rx) = mpsc::sync_channel(8);
             app.web = tx;
             app.click((329, 132));
@@ -3768,31 +3937,45 @@ mod tests {
             assert!(matches!(rx.try_recv(),Ok(Command::Play(uri)) if uri=="spotify:playlist:0"));
             app.click((650, 44));
             assert!(app.grid);
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
             assert_eq!(GetPixel(dc, 354, 150), rgb(0xff0000));
             app.click((387, 190));
             assert_eq!(app.view, View::Lists);
             assert!(matches!(rx.try_recv(),Ok(Command::Play(uri)) if uri=="spotify:playlist:0"));
-            assert_eq!((app.columns, app.capacity), (4, 2));
-            app.scroll = 1;
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            assert_eq!((app.columns, app.capacity as i32), (4, 2));
+            app.scroll.set(1);
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
             assert!(matches!(app.hit((444,300)),Some((_,Action::Item(item))) if item.uri=="9"));
             app.click((560, 44));
             assert!(!app.grid);
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
-            assert!(matches!(app.hit((314,119)),Some((_,Action::Item(item))) if item.uri=="4"));
-            app.click((314, 119));
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
+            // The last row ends exactly at the bottom, so the first one is cut.
+            assert!(matches!(app.hit((314,100)),Some((_,Action::Item(item))) if item.uri=="3"));
+            assert!(matches!(app.hit((314,140)),Some((_,Action::Item(item))) if item.uri=="4"));
+            assert!(app
+                .targets
+                .iter()
+                .all(|(r, a)| !matches!(a, Action::Item(_)) || (r.1 >= 92 && r.1 + r.3 <= 462)));
+            app.click((314, 140));
             assert!(
                 matches!(rx.try_recv(),Ok(Command::Browse(View::Playlist(list),0)) if list.title=="Liste 4")
             );
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
             assert!(matches!(
                 app.hit((421, 160)),
                 Some((_, Action::Edit(Some(_))))
             ));
             assert!(matches!(app.hit((466, 160)), Some((_, Action::Delete(_)))));
             assert_eq!(GetPixel(dc, 336, 126), rgb(0xff0000));
-            assert_eq!(app.shelf.scroll, 2);
+            assert_eq!(app.shelf.scroll.at, 2.);
             assert!(
                 matches!(app.hit((110,236)),Some((_,Action::Go(View::Playlist(item)))) if item.uri=="2")
             );
@@ -3820,7 +4003,9 @@ mod tests {
             app.track_covers
                 .images
                 .insert("album".into(), Arc::from(cover));
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
             assert_eq!(GetPixel(dc, 355, 219), rgb(0xff0000));
             assert!(
                 matches!(app.hit((813,217)),Some((_,Action::Send(Command::RemoveTrack{playlist,uri}))) if playlist=="4" && uri=="spotify:track:abc")
@@ -3832,7 +4017,9 @@ mod tests {
             assert!(app.poll_queue(Instant::now()));
             assert!(matches!(rx.try_recv(), Ok(Command::Queue)));
             app.queue.update(app.items.clone());
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
             if let Some(path) = std::env::var_os("SPOTIRUST_QUEUE_BGRA") {
                 GdiFlush();
                 std::fs::write(
@@ -3848,7 +4035,9 @@ mod tests {
             app.shelf
                 .merge_history((0..8).map(|i| i.to_string()).collect());
             app.history = vec![Item::default(); 2];
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
             let buttons: Vec<_> = app
                 .targets
                 .iter()
@@ -3899,7 +4088,9 @@ mod tests {
             app.track_covers
                 .images
                 .insert("portrait".into(), Arc::from(cover));
-            Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
+            Canvas::paint(dc, 1044, 697, Rect(0, 0, 1044, 697), &mut res, |c| {
+                app.layout(c, 1044, 697)
+            });
             assert!(matches!(
                 app.hit((400, 130)),
                 Some((_, Action::Go(View::Home)))
@@ -3919,9 +4110,28 @@ mod tests {
                 )
                 .unwrap();
             }
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
-            app.scroll_rows(50);
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
+            app.scroll.set(0);
+            app.scroll_rows(1.4);
+            app.scroll.at = app.scroll.to;
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
+            if let Some(path) = std::env::var_os("SPOTIRUST_SCROLLED_BGRA") {
+                GdiFlush();
+                std::fs::write(
+                    path,
+                    std::slice::from_raw_parts(pixels.cast::<u8>(), 1044 * 697 * 4),
+                )
+                .unwrap();
+            }
+            app.scroll_rows(50.);
+            app.scroll.at = app.scroll.to;
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
             assert!(app.targets.iter().any(
                 |(_, a)| matches!(a,Action::Send(Command::Play(uri)) if uri=="spotify:playlist:7")
             ));
@@ -3939,7 +4149,9 @@ mod tests {
                     uri: uri.into(),
                     ..Default::default()
                 }];
-                Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+                Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                    app.layout(c, 874, 590)
+                });
                 if y == 158 {
                     assert!(matches!(
                         app.hit((472, 105)),
@@ -3965,7 +4177,9 @@ mod tests {
                 },
                 ..Default::default()
             });
-            Canvas::paint(dc, 874, 590, &mut res, |c| app.layout(c, 874, 590));
+            Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
+                app.layout(c, 874, 590)
+            });
             assert!(matches!(
                 app.hit((40, 535)),
                 Some((_, Action::Go(View::Home)))
@@ -3984,7 +4198,9 @@ mod tests {
                     ..Default::default()
                 });
                 for (w, h) in [(874, 590), (1044, 697)] {
-                    Canvas::paint(dc, w, h, &mut res, |c| app.layout(c, w, h));
+                    Canvas::paint(dc, w, h, Rect(0, 0, w, h), &mut res, |c| {
+                        app.layout(c, w, h)
+                    });
                     GdiFlush();
                     let (mut area, mut sx, mut sy) = (0, 0, 0);
                     for dx in -11..=11 {
@@ -4021,7 +4237,9 @@ mod tests {
                 ..Default::default()
             });
             app.updated = Instant::now();
-            Canvas::paint(dc, 1044, 697, &mut res, |c| app.layout(c, 1044, 697));
+            Canvas::paint(dc, 1044, 697, Rect(0, 0, 1044, 697), &mut res, |c| {
+                app.layout(c, 1044, 697)
+            });
             assert!(matches!(
                 app.hit((414, 633)),
                 Some((_, Action::Send(Command::Shuffle(false))))
@@ -4039,7 +4257,9 @@ mod tests {
                 ..Default::default()
             }]);
             app.radio_start = Instant::now() - Duration::from_millis(550);
-            Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
+            Canvas::paint(dc, 600, 162, Rect(0, 0, 600, 162), &mut res, |c| {
+                app.layout(c, 600, 162)
+            });
             assert!(matches!(app.hit((540, 132)), Some((_, Action::Mini))));
             assert!(matches!(app.hit((79, 130)), Some((_, Action::Volume))));
             assert!(matches!(
@@ -4053,10 +4273,14 @@ mod tests {
                 MiniTheme::Classic,
             );
             app.apply_theme(custom);
-            Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
+            Canvas::paint(dc, 600, 162, Rect(0, 0, 600, 162), &mut res, |c| {
+                app.layout(c, 600, 162)
+            });
             assert_eq!(GetPixel(dc, 70, 130), rgb(custom.0[3]));
             app.apply_theme(Theme::default());
-            Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
+            Canvas::paint(dc, 600, 162, Rect(0, 0, 600, 162), &mut res, |c| {
+                app.layout(c, 600, 162)
+            });
             assert!(matches!(
                 app.hit((67, 81)),
                 Some((_, Action::Send(Command::Toggle)))
@@ -4083,7 +4307,9 @@ mod tests {
             let mut frame = |level, playing| {
                 app.meter.levels = [level; spectrum::BANDS];
                 app.player.as_mut().unwrap().playing = playing;
-                Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
+                Canvas::paint(dc, 600, 162, Rect(0, 0, 600, 162), &mut res, |c| {
+                    app.layout(c, 600, 162)
+                });
                 GdiFlush();
                 let pixels = std::slice::from_raw_parts(pixels.cast::<u32>(), 1044 * 697);
                 (40..92)
@@ -4093,7 +4319,9 @@ mod tests {
             assert_ne!(frame(0., true), frame(0.9, true));
             assert_eq!(frame(0., true), frame(0.9, false));
             app.act(Action::MiniTheme(MiniTheme::Winamp));
-            Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
+            Canvas::paint(dc, 600, 162, Rect(0, 0, 600, 162), &mut res, |c| {
+                app.layout(c, 600, 162)
+            });
             assert!(matches!(
                 app.hit((70, 133)),
                 Some((_, Action::Send(Command::Toggle)))
@@ -4111,7 +4339,9 @@ mod tests {
             app.player.as_mut().unwrap().playing = true;
             app.updated = Instant::now();
             app.meter.levels = std::array::from_fn(|i| 0.45 + 0.3 * (i as f32 * 0.7).sin());
-            Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
+            Canvas::paint(dc, 600, 162, Rect(0, 0, 600, 162), &mut res, |c| {
+                app.layout(c, 600, 162)
+            });
             assert!(matches!(
                 app.hit((285, 131)),
                 Some((_, Action::Send(Command::Toggle)))
@@ -4136,7 +4366,9 @@ mod tests {
             app.act(Action::MiniTheme(MiniTheme::Dolphins));
             let mut dolphin_frame = |ms| {
                 app.player.as_mut().unwrap().position = ms;
-                Canvas::paint(dc, 600, 162, &mut res, |c| app.layout(c, 600, 162));
+                Canvas::paint(dc, 600, 162, Rect(0, 0, 600, 162), &mut res, |c| {
+                    app.layout(c, 600, 162)
+                });
                 GdiFlush();
                 let data = std::slice::from_raw_parts(pixels.cast::<u32>(), 1044 * 697);
                 (41..91)
@@ -4179,7 +4411,7 @@ mod tests {
                     CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut pixels, null_mut(), 0);
                 assert!(!scaled.is_null());
                 SelectObject(dc, scaled);
-                Canvas::paint(dc, w, h, &mut res, |c| {
+                Canvas::paint(dc, w, h, Rect(0, 0, w, h), &mut res, |c| {
                     c.scale = scale;
                     app.layout(c, MINI.0, MINI.1)
                 });
@@ -4200,14 +4432,14 @@ mod tests {
                     }
                 }
                 app.act(Action::MiniTheme(MiniTheme::Classic));
-                Canvas::paint(dc, w, h, &mut res, |c| {
+                Canvas::paint(dc, w, h, Rect(0, 0, w, h), &mut res, |c| {
                     c.scale = scale;
                     app.layout(c, MINI.0, MINI.1)
                 });
                 assert_eq!(GetPixel(dc, w - 1, 0), rgb(0x78818c));
                 assert!(matches!(app.hit((300, 98)), Some((_, Action::Seek))));
                 app.act(Action::MiniTheme(MiniTheme::Spider));
-                Canvas::paint(dc, w, h, &mut res, |c| {
+                Canvas::paint(dc, w, h, Rect(0, 0, w, h), &mut res, |c| {
                     c.scale = scale;
                     app.layout(c, MINI.0, MINI.1)
                 });

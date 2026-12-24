@@ -43,6 +43,12 @@ impl Scale {
     }
 }
 impl Rect {
+    pub fn cut(self, o: Rect) -> Rect {
+        let (x, y) = (self.0.max(o.0), self.1.max(o.1));
+        let right = (self.0 + self.2).min(o.0 + o.2);
+        let bottom = (self.1 + self.3).min(o.1 + o.3);
+        Rect(x, y, (right - x).max(0), (bottom - y).max(0))
+    }
     pub fn contains(self, (x, y): (i32, i32)) -> bool {
         x >= self.0 && y >= self.1 && x < self.0 + self.2 && y < self.1 + self.3
     }
@@ -50,7 +56,7 @@ impl Rect {
 mod animation;
 
 struct Image {
-    data: Arc<[u8]>,
+    _data: Arc<[u8]>,
     _stream: IUnknown,
     image: *mut GpImage,
 }
@@ -68,7 +74,7 @@ impl Image {
                 return None;
             }
             Some(Self {
-                data,
+                _data: data,
                 _stream: owner,
                 image,
             })
@@ -153,12 +159,109 @@ impl Drop for Image {
         }
     }
 }
+/// Memory bitmap that GDI and GDI+ can both draw on quickly.
+struct Surface {
+    dc: HDC,
+    bitmap: HBITMAP,
+    old: HGDIOBJ,
+    bits: *mut u8,
+    w: i32,
+    h: i32,
+}
+impl Surface {
+    fn new(target: HDC, w: i32, h: i32) -> Option<Self> {
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = w;
+        info.bmiHeader.biHeight = -h;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        unsafe {
+            let dc = CreateCompatibleDC(target);
+            let mut bits = null_mut();
+            let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            if dc.is_null() || bitmap.is_null() {
+                DeleteDC(dc);
+                return None;
+            }
+            Some(Self {
+                old: SelectObject(dc, bitmap),
+                dc,
+                bitmap,
+                bits: bits.cast(),
+                w,
+                h,
+            })
+        }
+    }
+}
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            DeleteObject(self.bitmap);
+            DeleteDC(self.dc);
+        }
+    }
+}
+/// A cover with the sizes it was drawn in. Decoding and scaling a cover takes
+/// longer than a whole frame, so each size is prepared only once.
+struct Cover {
+    data: Arc<[u8]>,
+    sizes: Vec<(i32, bool, Option<Surface>)>,
+}
+fn shrink(data: &Arc<[u8]>, s: i32, circle: bool) -> Option<Surface> {
+    let source = Image::new(data.clone())?;
+    let surface = Surface::new(null_mut(), s, s)?;
+    unsafe {
+        let (mut bitmap, mut g) = (null_mut(), null_mut());
+        // 0xe200b: 32-bit premultiplied ARGB, as GdiAlphaBlend expects.
+        if GdipCreateBitmapFromScan0(s, s, s * 4, 0xe200b, surface.bits, &mut bitmap) != 0 {
+            return None;
+        }
+        let mut drawn = false;
+        if GdipGetImageGraphicsContext(bitmap.cast(), &mut g) == 0 {
+            GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
+            drawn = if circle {
+                fill_circle(g, source.image, s)
+            } else {
+                GdipDrawImageRectI(g, source.image, 0, 0, s, s) == 0
+            };
+            GdipDeleteGraphics(g);
+        }
+        GdipDisposeImage(bitmap.cast());
+        drawn.then_some(surface)
+    }
+}
+unsafe fn fill_circle(g: *mut GpGraphics, image: *mut GpImage, s: i32) -> bool {
+    let mut texture = null_mut();
+    let (mut w, mut h) = (0, 0);
+    GdipGetImageWidth(image, &mut w);
+    GdipGetImageHeight(image, &mut h);
+    let side = w.min(h);
+    if side == 0 || GdipCreateTexture(image, WrapModeClamp, &mut texture) != 0 {
+        return false;
+    }
+    let scale = s as f32 / side as f32;
+    GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+    GdipScaleTextureTransform(texture, scale, scale, MatrixOrderAppend);
+    GdipTranslateTextureTransform(
+        texture,
+        -((w - side) as f32) * scale / 2.,
+        -((h - side) as f32) * scale / 2.,
+        MatrixOrderAppend,
+    );
+    let drawn = GdipFillEllipseI(g, texture.cast(), 0, 0, s, s) == 0;
+    GdipDeleteBrush(texture.cast());
+    drawn
+}
 #[derive(Default)]
 pub struct Resources {
     display_pixels: Vec<u32>,
     icons: HashMap<i32, HICON>,
     fonts: HashMap<(i32, i32), HFONT>,
-    images: Vec<Image>,
+    covers: Vec<Cover>,
+    frame: Option<Surface>,
 }
 impl Resources {
     pub fn font(&mut self, size: i32, weight: i32) -> HFONT {
@@ -187,7 +290,7 @@ impl Resources {
         })
     }
     pub fn prune_images(&mut self) {
-        self.images.retain(|img| Arc::strong_count(&img.data) > 1);
+        self.covers.retain(|c| Arc::strong_count(&c.data) > 1);
     }
 }
 impl Drop for Resources {
@@ -208,6 +311,11 @@ pub struct Canvas<'a> {
     pub scale: Scale,
     pub smooth: bool,
     pub theme: crate::theme::Theme,
+    /// Pixels by which a scrolled list is moved up.
+    lift: i32,
+    /// Only this part of the window is drawn, in pixels.
+    dirty: Rect,
+    clip: Rect,
     dc: HDC,
     resources: &'a mut Resources,
 }
@@ -216,32 +324,68 @@ impl<'a> Canvas<'a> {
         target: HDC,
         w: i32,
         h: i32,
+        dirty: Rect,
         resources: &'a mut Resources,
         draw: impl FnOnce(&mut Canvas),
     ) {
         if w <= 0 || h <= 0 {
             return;
         }
-        let dc = CreateCompatibleDC(target);
-        let bmp = CreateCompatibleBitmap(target, w, h);
-        if !dc.is_null() && !bmp.is_null() {
-            let old = SelectObject(dc, bmp);
+        // The surface is kept between frames; only a new window size replaces it.
+        let kept = resources.frame.take().filter(|f| (f.w, f.h) == (w, h));
+        if let Some(frame) = kept.or_else(|| Surface::new(target, w, h)) {
+            let dc = frame.dc;
             SelectObject(dc, GetStockObject(DC_BRUSH));
             SelectObject(dc, GetStockObject(NULL_PEN));
             SetBkMode(dc, TRANSPARENT as i32);
             let mut c = Canvas {
+                lift: 0,
+                dirty,
+                clip: dirty,
                 scale: Scale(96),
                 smooth: false,
                 dc,
                 resources,
                 theme: Default::default(),
             };
+            c.open();
             draw(&mut c);
-            BitBlt(target, 0, 0, w, h, dc, 0, 0, SRCCOPY);
-            SelectObject(dc, old);
+            SelectClipRgn(dc, null_mut());
+            let Rect(x, y, w, h) = dirty;
+            BitBlt(target, x, y, w, h, dc, x, y, SRCCOPY);
+            c.resources.frame = Some(frame);
         }
-        DeleteDC(dc);
-        DeleteObject(bmp);
+    }
+    /// Clips to `area` (window coordinates) and moves what follows up by
+    /// `lift` logical pixels.
+    pub fn scissor(&mut self, area: Rect, lift: f32) {
+        self.clip = self.scale.rect(area).cut(self.dirty);
+        self.lift = (lift * self.scale.0 as f32 / 96.).round() as i32;
+        self.select_clip();
+    }
+    pub fn open(&mut self) {
+        self.clip = self.dirty;
+        self.lift = 0;
+        self.select_clip();
+    }
+    fn select_clip(&self) {
+        let Rect(x, y, w, h) = self.clip;
+        unsafe {
+            SelectClipRgn(self.dc, null_mut());
+            IntersectClipRect(self.dc, x, y, x + w, y + h);
+        }
+    }
+    /// How far a scrolled list is moved up, in logical pixels.
+    pub fn lift(&self) -> i32 {
+        self.scale.logical(self.lift)
+    }
+    fn place(&self, r: Rect) -> Rect {
+        let Rect(x, y, w, h) = self.scale.rect(r);
+        Rect(x, y - self.lift, w, h)
+    }
+    fn hidden(&self, r: Rect) -> bool {
+        let Rect(_, _, w, h) = r.cut(self.clip);
+        w <= 0 || h <= 0
     }
     // Keep the GDI+ graphics lifetime inside each operation so it never
     // overlaps a GDI draw on the same device context.
@@ -273,9 +417,9 @@ impl<'a> Canvas<'a> {
         self.round(r, 0, color)
     }
     pub fn round(&self, Rect(x, y, w, h): Rect, r: i32, color: u32) {
-        let Rect(x, y, w, h) = self.scale.rect(Rect(x, y, w, h));
+        let Rect(x, y, w, h) = self.place(Rect(x, y, w, h));
         let r = self.scale.px(r);
-        if w <= 0 || h <= 0 {
+        if w <= 0 || h <= 0 || self.hidden(Rect(x, y, w, h)) {
             return;
         }
         unsafe {
@@ -317,9 +461,9 @@ impl<'a> Canvas<'a> {
     /// Rounded rectangle that fades from `from` (left) to `to` (right).
     pub fn gradient(&self, r: Rect, radius: i32, from: u32, to: u32) {
         let (from, to) = (self.theme.color(from), self.theme.color(to));
-        let Rect(x, y, w, h) = self.scale.rect(r);
+        let Rect(x, y, w, h) = self.place(r);
         let d = (2 * self.scale.px(radius)).min(w).min(h);
-        if w <= 0 || h <= 0 || d <= 0 {
+        if w <= 0 || h <= 0 || d <= 0 || self.hidden(Rect(x, y, w, h)) {
             return;
         }
         if !self.antialias(from, |g, _| unsafe {
@@ -365,7 +509,10 @@ impl<'a> Canvas<'a> {
     }
     /// Covers an area with a translucent colour, for example over a cover.
     pub fn veil(&self, r: Rect, color: u32, percent: u32) {
-        let Rect(x, y, w, h) = self.scale.rect(r);
+        let Rect(x, y, w, h) = self.place(r);
+        if self.hidden(Rect(x, y, w, h)) {
+            return;
+        }
         self.antialias(color, |g, brush| unsafe {
             let argb = ((255 * percent / 100) << 24) | self.theme.color(color);
             GdipSetSolidFillColor(brush.cast(), argb) == 0
@@ -373,7 +520,14 @@ impl<'a> Canvas<'a> {
         });
     }
     pub fn circle(&self, x: i32, y: i32, r: i32, color: u32) {
-        let (x, y, r) = (self.scale.px(x), self.scale.px(y), self.scale.px(r));
+        let (x, y, r) = (
+            self.scale.px(x),
+            self.scale.px(y) - self.lift,
+            self.scale.px(r),
+        );
+        if self.hidden(Rect(x - r, y - r, 2 * r + 1, 2 * r + 1)) {
+            return;
+        }
         unsafe {
             if self.antialias(color, |g, b| {
                 GdipFillEllipseI(g, b, x - r, y - r, 2 * r, 2 * r) == 0
@@ -399,7 +553,7 @@ impl<'a> Canvas<'a> {
         ]
         .map(|p| Point {
             X: self.scale.px(p.X),
-            Y: self.scale.px(p.Y),
+            Y: self.scale.px(p.Y) - self.lift,
         });
         unsafe {
             if !self.antialias(color, |g, b| {
@@ -421,7 +575,10 @@ impl<'a> Canvas<'a> {
         color: u32,
         align: u32,
     ) {
-        let Rect(x, y, w, h) = self.scale.rect(Rect(x, y, w, h));
+        let Rect(x, y, w, h) = self.place(Rect(x, y, w, h));
+        if self.hidden(Rect(x, y, w, h)) {
+            return;
+        }
         let size = self.scale.px(size);
         let value = wide(text);
         let mut rect = RECT {
@@ -518,7 +675,7 @@ impl<'a> Canvas<'a> {
             ),
             _ => return false,
         };
-        let r = self.scale.rect(r);
+        let r = self.place(r);
         let unit = self.scale.px(size) as f32 * 1.12 / 24.;
         let origin = (
             r.0 as f32 + r.2 as f32 / 2. - 12. * unit,
@@ -570,11 +727,14 @@ impl<'a> Canvas<'a> {
         }
     }
     pub fn icon(&mut self, r: Rect, code: &str, size: i32, color: u32) {
+        if self.hidden(self.place(r)) {
+            return;
+        }
         if self.drawn_icon(r, code, size, color) {
             return;
         }
         if self.antialias(color, |g, brush| unsafe {
-            let r = self.scale.rect(r);
+            let r = self.place(r);
             let size = self.scale.px(size);
             let mut family = null_mut();
             if GdipCreateFontFamilyFromName(
@@ -620,7 +780,10 @@ impl<'a> Canvas<'a> {
         self.center(r, code, size, 0, color)
     }
     pub fn logo(&mut self, x: i32, y: i32, size: i32) {
-        let (x, y, size) = (self.scale.px(x), self.scale.px(y), self.scale.px(size));
+        let Rect(x, y, size, _) = self.place(Rect(x, y, size, size));
+        if self.hidden(Rect(x, y, size, size)) {
+            return;
+        }
         unsafe {
             let icon = *self.resources.icons.entry(size).or_insert_with(|| {
                 LoadImageW(
@@ -651,58 +814,50 @@ impl<'a> Canvas<'a> {
         data: Option<&Arc<[u8]>>,
         circle: bool,
     ) -> bool {
-        let (x, y, s) = (self.scale.px(x), self.scale.px(y), self.scale.px(s));
-        if let Some(bytes) = data {
-            let images = &mut self.resources.images;
-            let index = images
-                .iter()
-                .position(|i| Arc::ptr_eq(&i.data, bytes))
-                .unwrap_or_else(|| {
-                    let index = images.len();
-                    images.extend(Image::new(bytes.clone()));
-                    index
-                });
-            if let Some(img) = images.get(index) {
-                unsafe {
-                    let mut g = null_mut();
-                    if GdipCreateFromHDC(self.dc, &mut g) == 0 {
-                        GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
-                        let ok = if circle {
-                            let mut texture = null_mut();
-                            let (mut w, mut h) = (0, 0);
-                            GdipGetImageWidth(img.image, &mut w);
-                            GdipGetImageHeight(img.image, &mut h);
-                            let side = w.min(h);
-                            if side > 0
-                                && GdipCreateTexture(img.image, WrapModeClamp, &mut texture) == 0
-                            {
-                                let scale = s as f32 / side as f32;
-                                GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
-                                GdipScaleTextureTransform(texture, scale, scale, MatrixOrderAppend);
-                                GdipTranslateTextureTransform(
-                                    texture,
-                                    x as f32 - (w - side) as f32 * scale / 2.,
-                                    y as f32 - (h - side) as f32 * scale / 2.,
-                                    MatrixOrderAppend,
-                                );
-                                let drawn = GdipFillEllipseI(g, texture.cast(), x, y, s, s) == 0;
-                                GdipDeleteBrush(texture.cast());
-                                drawn
-                            } else {
-                                false
-                            }
-                        } else {
-                            GdipDrawImageRectI(g, img.image, x, y, s, s) == 0
-                        };
-                        GdipDeleteGraphics(g);
-                        if ok {
-                            return true;
-                        }
-                    }
-                }
-            }
+        let (x, y, s) = (
+            self.scale.px(x),
+            self.scale.px(y) - self.lift,
+            self.scale.px(s),
+        );
+        let Some(bytes) = data else {
+            return false;
+        };
+        if self.hidden(Rect(x, y, s, s)) {
+            return true;
         }
-        false
+        let covers = &mut self.resources.covers;
+        let index = covers
+            .iter()
+            .position(|c| Arc::ptr_eq(&c.data, bytes))
+            .unwrap_or_else(|| {
+                covers.push(Cover {
+                    data: bytes.clone(),
+                    sizes: Vec::new(),
+                });
+                covers.len() - 1
+            });
+        let sizes = &mut covers[index].sizes;
+        let at = sizes
+            .iter()
+            .position(|(size, round, _)| *size == s && *round == circle)
+            .unwrap_or_else(|| {
+                // Resizing the window can ask for many sizes of one cover.
+                if sizes.len() == 6 {
+                    sizes.remove(0);
+                }
+                sizes.push((s, circle, shrink(bytes, s, circle)));
+                sizes.len() - 1
+            });
+        let Some(surface) = &sizes[at].2 else {
+            return false;
+        };
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        unsafe { GdiAlphaBlend(self.dc, x, y, s, s, surface.dc, 0, 0, s, s, blend) != 0 }
     }
     pub fn sleeve(&mut self, x: i32, y: i32, s: i32, data: Option<&Arc<[u8]>>) {
         if self.artwork(x, y, s, data) {

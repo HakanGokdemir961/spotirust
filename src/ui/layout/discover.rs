@@ -4,8 +4,8 @@ const TOP: i32 = 77;
 
 enum Row {
     Banner,
-    /// Second half of the banner; a greeting line once the banner scrolled away.
-    Greeting,
+    /// Second half of the banner.
+    Space,
     Heading(&'static str),
     Artists(Vec<Item>),
     Music(Vec<Item>, bool),
@@ -88,8 +88,12 @@ impl App {
     }
     /// Where the moving artwork is, while the home page shows it.
     pub(in crate::ui) fn banner_rect(&self, w: i32) -> Option<Rect> {
-        let shown = self.view == View::Discover && !self.mini && self.scroll == 0;
-        (shown && !self.history.is_empty()).then(|| banner_at(w))
+        let shown = self.view == View::Discover && !self.mini && self.scroll.at < 1.9;
+        let mut r = banner_at(w);
+        r.1 -= (self.scroll.at * 60.) as i32;
+        // Two spare pixels cover the rounding of a scrolled position.
+        r.3 += 2;
+        (shown && !self.history.is_empty()).then(|| r.cut(Rect(X, TOP, r.2, r.3)))
     }
     fn banner(&mut self, c: &mut Canvas, r: Rect) {
         let Rect(x, y, w, h) = r;
@@ -181,24 +185,29 @@ impl App {
             self.home(c, w, h);
             return;
         }
-        rows.splice(0..0, [Row::Banner, Row::Greeting]);
+        rows.splice(0..0, [Row::Banner, Row::Space]);
         self.home_rows = rows.len();
         let top = TOP;
         let height = h - 110 - top;
-        self.capacity = (height / 60).max(1) as usize;
+        self.capacity = height as f32 / 60.;
         self.track_covers.load(songs, false);
         self.scrollbar(c, w, top, height, rows.len());
+        let (first, part) = self.scroll.first();
+        self.begin_scroll(c, Rect(X, top, width, height), part, 60);
+        // The banner is two rows high, so the row above may still be visible.
         for (i, row) in rows
             .into_iter()
-            .skip(self.scroll)
-            .take(self.capacity)
             .enumerate()
+            .skip(first.saturating_sub(1))
+            .take(self.capacity.ceil() as usize + 2)
         {
-            let y = top + 60 * i as i32;
+            let y = top + 60 * (i as i32 - first as i32);
             match row {
-                Row::Banner => self.banner(c, banner_at(w)),
-                Row::Greeting if i > 0 => (),
-                Row::Greeting => c.text(Rect(X, y + 6, width, 46), greeting(), 26, 700, INK),
+                Row::Banner => {
+                    let Rect(x, _, width, height) = banner_at(w);
+                    self.banner(c, Rect(x, y + 4, width, height));
+                }
+                Row::Space => (),
                 Row::Heading(title) => {
                     c.round(Rect(X, y + 22, 4, 20), 2, GREEN);
                     c.text(Rect(X + 14, y + 8, width - 14, 46), title, 20, 700, INK);
@@ -299,5 +308,6 @@ impl App {
                 }
             }
         }
+        self.end_scroll(c);
     }
 }

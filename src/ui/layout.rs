@@ -35,12 +35,13 @@ fn tint(c: &Canvas, percent: u32) -> u32 {
 }
 /// Rounds the corners of artwork drawn edge to edge inside a card.
 fn round_corners(c: &Canvas, Rect(x, y, w, h): Rect, r: i32) {
+    let lift = c.lift();
     for i in 0..r {
         let d = (r - i) as f32 - 0.5;
         let cut = r - ((r * r) as f32 - d * d).sqrt().round() as i32;
         for row in [y + i, y + h - 1 - i] {
             for left in [x, x + w - cut] {
-                c.fill(Rect(left, row, cut, 1), glow(c, row));
+                c.fill(Rect(left, row, cut, 1), glow(c, row - lift));
             }
         }
     }
@@ -53,6 +54,14 @@ fn open_spotify() -> Action {
 }
 impl App {
     pub(super) fn target(&mut self, r: Rect, action: Action) -> bool {
+        let mut r = r;
+        if let Some((area, lift)) = self.clip {
+            r.1 -= lift;
+            r = r.cut(area);
+            if r.2 == 0 || r.3 == 0 {
+                return false;
+            }
+        }
         self.targets.push((r, action));
         r.contains(self.mouse)
     }
@@ -383,12 +392,14 @@ impl App {
         let size = pitch - 14;
         let top = 204;
         let available = bottom - top - if self.shelf.failed { 42 } else { 4 };
-        let capacity = (available / pitch).max(1) as usize;
+        let capacity = available as f32 / pitch as f32;
         self.shelf.capacity = capacity;
-        let end = count.saturating_sub(capacity);
-        self.shelf.scroll = self.shelf.scroll.min(end);
-        for i in 0..capacity.min(count - self.shelf.scroll) {
-            let list = self.shelf.lists[self.shelf.scroll + i].clone();
+        let end = (count as f32 - capacity).max(0.);
+        self.shelf.scroll.clamp(end);
+        let (first, part) = self.shelf.scroll.first();
+        self.begin_scroll(c, Rect(8, top, SIDE - 8, available), part, pitch);
+        for i in 0..(capacity.ceil() as usize + 1).min(count - first) {
+            let list = self.shelf.lists[first + i].clone();
             let y = top + i as i32 * pitch;
             let row = Rect(16, y, SIDE - 24, pitch - 2);
             let selected = matches!(&self.view,View::Playlist(v) if v.uri==list.uri);
@@ -436,9 +447,10 @@ impl App {
                 c.icon(Rect(SIDE - 38, y, 28, pitch), "\u{e995}", 15, GREEN);
             }
         }
-        if end > 0 {
-            let handle = (available * capacity as i32 / count as i32).max(16);
-            let pos = (available - handle) * self.shelf.scroll as i32 / end as i32;
+        self.end_scroll(c);
+        if end > 0. {
+            let handle = ((available as f32 * capacity) as i32 / count as i32).max(16);
+            let pos = ((available - handle) as f32 * self.shelf.scroll.at / end) as i32;
             c.round(Rect(SIDE - 5, top + pos, 3, handle), 1, 0x54565a);
         }
         if self.shelf.failed {
@@ -1490,10 +1502,11 @@ impl App {
         }
     }
     fn scrollbar(&mut self, c: &Canvas, w: i32, y: i32, height: i32, count: usize) {
-        self.scroll = self.scroll.min(count.saturating_sub(self.capacity));
-        if self.capacity < count {
-            let handle = (height * self.capacity as i32 / count as i32).max(16);
-            let pos = (height - handle) * self.scroll as i32 / (count - self.capacity) as i32;
+        let end = (count as f32 - self.capacity).max(0.);
+        self.scroll.clamp(end);
+        if end > 0. {
+            let handle = ((height as f32 * self.capacity) as i32 / count as i32).max(16);
+            let pos = ((height - handle) as f32 * self.scroll.at / end) as i32;
             c.round(Rect(w - 20, y, 4, height), 2, PANEL);
             c.round(Rect(w - 20, y + pos, 4, handle), 2, DIM);
         }
@@ -1589,15 +1602,21 @@ impl App {
         let width = w - X - 32;
         let height = h - 128 - y;
         let cols = ((width + 12) / 140).max(1);
-        self.scroll = self.scroll * self.columns / cols as usize;
-        self.columns = cols as usize;
+        if self.columns != cols as usize {
+            let first = self.scroll.at * self.columns as f32 / cols as f32;
+            self.scroll.set(first as usize);
+            self.columns = cols as usize;
+        }
         let pitch = (width + 12) / cols;
-        self.capacity = (height / 168).max(1) as usize;
-        let stride = (height / self.capacity as i32).min(pitch + 38);
+        let stride = (height / (height / 168).max(1)).min(pitch + 38);
+        self.capacity = height as f32 / stride as f32;
         let side = (pitch - 32).min(stride - 70).max(1);
         self.scrollbar(c, w, y, height, self.items.len().div_ceil(self.columns));
-        let start = self.scroll * self.columns;
-        for i in 0..(self.capacity * self.columns).min(self.items.len() - start) {
+        let (first, part) = self.scroll.first();
+        let start = (first * self.columns).min(self.items.len());
+        let shown = (self.capacity.ceil() as usize + 1) * self.columns;
+        self.begin_scroll(c, Rect(X, y, width, height), part, stride);
+        for i in 0..shown.min(self.items.len() - start) {
             let item = self.items[start + i].clone();
             let left = X + i as i32 % cols * pitch;
             let top = y + i as i32 / cols * stride;
@@ -1622,10 +1641,11 @@ impl App {
                 DIM,
             );
         }
+        self.end_scroll(c);
     }
     pub(super) fn rows(&mut self, c: &mut Canvas, w: i32, h: i32, y: i32, history: bool) {
         let height = h - if history { 112 } else { 128 } - y;
-        self.capacity = (height / 56).max(1) as usize;
+        self.capacity = height as f32 / 56.;
         self.scrollbar(
             c,
             w,
@@ -1643,23 +1663,22 @@ impl App {
         } else {
             &self.items[..]
         };
-        let rows = data
+        let (first, part) = self.scroll.first();
+        let shown = self.capacity.ceil() as usize + 1;
+        // Covers of the next screen are requested before it scrolls in.
+        let mut rows = data
             .iter()
-            .skip(self.scroll)
-            .take(self.capacity)
+            .skip(first)
+            .take(shown * 2)
             .cloned()
             .collect::<Vec<_>>();
         let tracks = self.view != View::Lists;
         if tracks {
-            if self.track_covers.queued.len() > 64
-                && rows
-                    .iter()
-                    .any(|v| !self.track_covers.queued.contains(&v.art) && !v.art.is_empty())
-            {
-                self.track_covers = Default::default();
-            }
+            self.track_covers.trim(&rows);
             self.track_covers.load(&rows, false);
         }
+        rows.truncate(shown);
+        self.begin_scroll(c, Rect(X, y, width, height), part, 56);
         for (i, item) in rows.into_iter().enumerate() {
             let yy = y + i as i32 * 56;
             let r = Rect(X, yy, width, 54);
@@ -1738,7 +1757,7 @@ impl App {
             } else {
                 c.center(
                     Rect(X, yy, 43, 54),
-                    &format!("{:02}", self.scroll + i + 1),
+                    &format!("{:02}", first + i + 1),
                     14,
                     400,
                     quiet,
@@ -1834,6 +1853,7 @@ impl App {
                 c.icon(Rect(duration_x, yy, 60, 54), "\u{e76c}", 14, DIM);
             }
         }
+        self.end_scroll(c);
     }
     fn remove_button(&mut self, c: &mut Canvas, r: Rect, playlist: String, uri: &str) {
         let pending = self
@@ -1903,13 +1923,19 @@ impl App {
             );
             return;
         }
-        let capacity = ((height - 62) / 50).max(1) as usize;
+        let area = Rect(x + 1, y + 55, width - 2, height - 62);
+        let capacity = area.3 as f32 / 50.;
         let count = self.queue.items.len();
-        self.queue.scroll = self.queue.scroll.min(count.saturating_sub(capacity));
-        let visible = &self.queue.items[self.queue.scroll..count.min(self.queue.scroll + capacity)];
+        let end = (count as f32 - capacity).max(0.);
+        self.queue.end = end;
+        self.queue.scroll.clamp(end);
+        let (first, part) = self.queue.scroll.first();
+        self.begin_scroll(c, area, part, 50);
+        let last = count.min(first + capacity.ceil() as usize + 1);
+        let visible = &self.queue.items[first..last];
         self.track_covers.load(visible, false);
         for (i, item) in visible.iter().enumerate() {
-            let n = i + self.queue.scroll;
+            let n = i + first;
             let top = y + 57 + 50 * i as i32;
             let color = if n == 0 { GREEN } else { INK };
             c.center(
@@ -1935,10 +1961,11 @@ impl App {
                 DIM,
             );
         }
-        if count > capacity {
+        self.end_scroll(c);
+        if end > 0. {
             let rail = height - 72;
-            let len = (rail * capacity as i32 / count as i32).max(18);
-            let pos = (rail - len) * self.queue.scroll as i32 / (count - capacity) as i32;
+            let len = ((rail as f32 * capacity) as i32 / count as i32).max(18);
+            let pos = ((rail - len) as f32 * self.queue.scroll.at / end) as i32;
             c.round(Rect(x + width - 9, y + 59 + pos, 3, len), 1, DIM);
         }
     }

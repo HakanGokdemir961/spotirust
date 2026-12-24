@@ -4,7 +4,9 @@ use super::*;
 pub(super) struct Queue {
     pub open: bool,
     pub items: Vec<Item>,
-    pub scroll: usize,
+    pub scroll: scroll::Scroll,
+    /// Last scroll position of the panel at its current height.
+    pub end: f32,
     pub due: Option<Instant>,
     /// Spotify publishes queue changes late, so one more read follows.
     again: Option<Instant>,
@@ -25,12 +27,12 @@ impl Queue {
         } else {
             self.items.clear();
         }
-        self.scroll = 0;
+        self.scroll.set(0);
         self.due = None;
     }
     pub fn update(&mut self, items: Vec<Item>) {
         if self.items.first().map(|t| &t.uri) != items.first().map(|t| &t.uri) {
-            self.scroll = 0;
+            self.scroll.set(0);
         }
         self.items = items;
         self.pending = None;
@@ -40,6 +42,9 @@ impl Queue {
         self.pending = None;
         self.error = true;
         self.due = Some(Instant::now() + Duration::from_secs(15));
+    }
+    pub fn moving(&self) -> bool {
+        self.open && self.scroll.moving()
     }
     pub fn status(&self) -> &'static str {
         if self.error {

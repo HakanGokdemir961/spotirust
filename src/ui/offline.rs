@@ -105,7 +105,7 @@ impl App {
         collect(&dir, files, 8);
         files.sort();
         self.items = files.iter().enumerate().map(|(i, p)| song(p, i)).collect();
-        self.scroll = 0;
+        self.scroll.set(0);
     }
     pub(super) fn open_folder(&mut self) {
         if let Some(dir) = root() {
