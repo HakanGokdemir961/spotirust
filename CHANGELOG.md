@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## Yayınlanmadı
+
+### Jam
+
+- **Sıra** panelindeki **Jam** düğmesi Spotify’da Jam başlatmayı ve davet bağlantısıyla katılmayı kolaylaştırır. Normal Spotify kullananlar da katılabilir.
+
 ## v0.7.2
 
 ### Listeler ve arama

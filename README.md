@@ -111,6 +111,10 @@ Ana oynatıcının sol altındaki şarkı adına tıklayarak albümü, sanatçı
 
 Sıra özelliği Soloist veya Spotify Connect ile çalışır. Windows medya oturumu tek başına Spotify sırasına erişemez.
 
+### Jam
+
+**Sıra** panelindeki **Jam** düğmesinden **Jam başlat** seçeneğine bastığında Spotify uygulaması açılır. Jam’i orada başlatıp davet bağlantısını arkadaşlarına gönderirsin. Sana gelen bir Jam bağlantısını açmak için **Bağlantıyla katıl** seçeneğine bas, bağlantıyı arama kutusuna yapıştır ve Enter’a bas. Spotify’ın [Jam kurallarına](https://support.spotify.com/article/jam/) göre başlatmak ve uzaktan katılmak için Premium gerekir. Soloist açıkken müzik Spotify uygulamasına geçebilir.
+
 ## Çalan şarkıyı ekleme
 
 Normal ve mini oynatıcıdaki **+** düğmesi çalan şarkıyı son dinlediğin çalma listesi sana aitse o listeye ekler. Başkasının listesini dinlediysen, dinleme geçmişinde liste yoksa veya son liste artık bulunamıyorsa şarkı **Beğenilenler**’e kaydedilir. Sadece bir listeyi açmak hedefi değiştirmez. Liste sahibini doğrulamayı engelleyen bir hata olursa kayıt yapılmaz.

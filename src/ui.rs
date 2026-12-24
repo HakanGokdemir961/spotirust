@@ -12,6 +12,7 @@ use windows_sys::Win32::{
 };
 
 mod editor;
+mod jam;
 mod jog;
 mod keyboard;
 mod layout;
@@ -47,6 +48,7 @@ enum Action {
     Update,
     ToggleQueue,
     QueuePanel,
+    Jam,
     SongLink(Option<usize>),
     Filter(Kind),
     Back,
@@ -290,6 +292,8 @@ struct App {
     editor: editor::Editor,
     offline: offline::Library,
     pick_file: Option<bool>,
+    /// The Jam menu opens once the STATE borrow ends.
+    jam: bool,
     picker: Option<usize>,
 }
 impl App {
@@ -375,6 +379,7 @@ impl App {
             editor: Default::default(),
             offline: Default::default(),
             pick_file: None,
+            jam: false,
             picker: None,
         }
     }
@@ -1462,6 +1467,9 @@ impl App {
             self.tell("Şarkı veya sanatçı adı gir.");
             return;
         }
+        if self.join_jam(&q) {
+            return;
+        }
         // The suggestions already are the results of this search.
         if self.connected
             && matches!(&self.view, View::Search(old, _) if *old == q)
@@ -1610,6 +1618,7 @@ impl App {
                 self.queue.due = None;
             }
             Action::QueuePanel => {}
+            Action::Jam => self.jam = true,
             Action::Send(Command::RemoveTrack { playlist, uri }) => {
                 if !self.connected
                     || !matches!(&self.view, View::Playlist(list) if list.uri==playlist)
@@ -2210,6 +2219,7 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     // Native child controls can re-enter this callback during SetFocus/SetWindowPos.
     let mut picker = None;
     let mut files = None;
+    let mut jam = false;
     let mut confirm = None;
     let mut menu = None;
     let handled = STATE.with(|cell| {
@@ -2459,6 +2469,7 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 app.click(point);
                 confirm = app.confirm.take();
                 files = app.pick_file.take();
+                jam = std::mem::take(&mut app.jam);
                 picker = app.picker.take().map(|i| (i, app.theme));
             }
             WM_MOUSEWHEEL
@@ -2608,6 +2619,9 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 })
             }
         }
+    }
+    if jam {
+        jam::menu(window);
     }
     if let Some(audio) = files {
         let paths = editor::choose(window, audio);
@@ -4272,6 +4286,7 @@ mod tests {
                 .unwrap();
             }
             assert!(matches!(app.hit((749, 230)), Some((_, Action::QueuePanel))));
+            assert!(matches!(app.hit((760, 191)), Some((_, Action::Jam))));
             app.click((814, 190));
             assert!(!app.queue.open);
             app.navigate(View::Home, 0);

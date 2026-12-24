@@ -36,6 +36,7 @@ fn open(url: &str) -> Result<()> {
         "https://accounts.spotify.com/",
         "https://developer.spotify.com/",
         "https://open.spotify.com/",
+        "https://spotify.link/",
         "spotify:",
     ]
     .iter()

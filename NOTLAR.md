@@ -10,11 +10,20 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 
 ### Dinleme
 
-- [ ] Spotirust'tan Jam başlatma ve Jam'e davet etme.
+- [ ] Spotirust'tan Jam başlatma ve Jam'e davet etme. Spotify'ın Jam'i değil, Spotirust'ın kendi özelliği olacak ("Kararlar" bölümüne bak).
 
 ### Arama
 
 - [x] Arama alanına yazarken Enter'a basmadan öneriler çıksın.
+
+### Sanatçı sayfası
+
+- [ ] Sanatçı sayfasında, sanatçı adının yanında oynat tuşu olsun. (Arda, 24 Aralık 2026)
+  - Karıştır açıksa o sanatçının şarkılarını rastgele çalsın.
+  - Karıştır kapalıysa en çok dinlenen parçadan başlayıp sırayla çalsın.
+  - [Kod] Sayfa başlığı `ui/layout.rs` içinde `View::Album(item) | View::Artist(item)` dalında, albümle ortak. Çalma isteğinin gövdesi `api.rs` içinde `context_uri` ile kuruluyor.
+  - Sanatçının popüler şarkıları ucu Şubat 2026'da kaldırıldı ("Çalma listesi altında öneriler" bölümüne bak), sıralama oradan alınamaz.
+  - [Tahmin] Sanatçının kendisi (`spotify:artist:…`) bağlam olarak çalınırsa Spotify popüler parçalardan başlayabilir. Önce Soloist'te denenmeli.
 
 ### Şarkı sözleri
 
@@ -29,6 +38,11 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 - [x] Oynatıcı temalarını eşleştirme tuşu. Ayarlar'da Sistem tuşunun yanına konacak.
 - [x] Yunuslar temasında, mini oynatıcıdaki şarkı ekleme (artı) simgesi çirkin duruyor, iyileştirilsin.
 
+### Açılış
+
+- [ ] Uygulama açılırken ana sayfada açılsın. (Arda, 24 Aralık 2026)
+  - [Kod] Başlangıç görünümü zaten `View::Discover`, yani menüdeki "Ana sayfa" (`View::Home` ise çalan şarkı ekranı). Ama açılışta hesap yoksa (`Reply::NoAccount`) Hesap sayfasına, Soloist eşleşme bekliyorsa (`Mode::Pairing`) Soloist sayfasına geçiliyor. Arda'nın hangi sayfayla karşılaştığı bilinmiyor, önce o netleşmeli.
+
 ### Güncelleme
 
 - [x] Güncelleme kurulduktan hemen sonra uygulama kendini kapatıp yeniden açsın. Kullanıcı tekrar açmakla uğraşmasın.
@@ -36,6 +50,16 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 - [ ] Güncelleme bitince uygulama kendini kapatıp yeniden açsın. Arda 24 Aralık 2026'da 0.7.1'den 0.7.2'ye geçerken uygulamanın kendiliğinden açılmadığını, elle kapatıp açtığını bildirdi.
   - Bu geçişte bekleniyordu: güncellemeyi 0.7.1'in eski güncelleyicisi yaptı, yeniden açma kodu 0.7.2 ile geldi.
   - 0.7.2'den sonraki ilk güncellemede doğrulanmalı. Yazılabilir bir klasörde açılıştaki akış denendi ve çalıştı. **Güncelle** düğmesi ve Arda'nın kullandığı `C:\` gibi izin isteyen konum gerçek güncellemeyle denenmedi.
+
+### Mobil
+
+- [ ] Spotirust'ın mobil sürümü düz Flutter ile yapılsın. FlutterFlow kullanılmayacak. Şimdilik yalnızca not, geliştirmeye Arda isteyince başlanacak. (Arda, 24 Aralık 2026)
+  - Öneri: Önce Android. İlk sürümde Spotify girişi, çalan şarkı, oynatma tuşları ve listeler.
+  - [Kaynak] Soloist Windows, Linux ve Mac için var, belgelerde Android ve iOS sürümü görünmüyor: [indirmeler](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates).
+  - [Kaynak] Spotify'ın [Android SDK](https://developer.spotify.com/business/documentation/android)'sı sesi kendisi çalmıyor, telefonda kurulu Spotify uygulamasını yönetiyor. Mobil Spotirust kumanda ve arayüz olur.
+  - [Kod] Mevcut arayüz Win32 ve GDI ile yazılı, mobile taşınamaz. Ekranlar ve temalar Flutter'da yeniden yazılır.
+  - README'deki hesap sınırı (uygulama sahibi dışında en fazla beş hesap) mobilde de geçerli olur.
+  - Açık soru: Mobil kod bu repoda mı, ayrı bir repoda mı duracak?
 
 ### Pasif
 
@@ -46,8 +70,15 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 ## Hatalar
 
 - [x] Arama sonuçlarında ve tüm listelerde aşağı kaydırma çok kötü, hiç akışkan değil. Düzeltilmeli.
+- [ ] Çalma listesi bitince hep aynı önerilen şarkılar çalmaya başlıyor. Hem karışık hem normal çalmada oluyor. Düzeltilmeli. (Arda, 24 Aralık 2026)
+  - Arda müziği Soloist'ten çalıyor, hata bu modda görüldü. Connect ve yerel modda olup olmadığı bilinmiyor.
+  - Nedeni henüz incelenmedi. Önce önerileri Spotirust'ın mı, yoksa Soloist'in kendi otomatik çalmasının mı başlattığı bulunmalı.
 
 ## Kararlar
+
+- **Jam, Spotirust üzerinden yapılacak.** (Arda, 24 Aralık 2026) Arda'ya göre Spotify'ın kendi Jam'i zaten düzgün çalışmıyor, ona dayanılmayacak.
+  - Commit edilmemiş ilk deneme (`src/ui/jam.rs`, **Sıra** panelindeki **Jam** düğmesi) Spotify'ın Jam'ine yönlendiriyor. Bu karara uymuyor, yayınlamadan önce yeniden ele alınmalı.
+  - Jam'e yalnızca Spotirust kullananlar katılacak. Normal Spotify kullananların katılması gerekmiyor.
 
 ## Geliştirici agent için
 
@@ -58,6 +89,7 @@ Satır numaraları kayabilir, fonksiyon adıyla ara. Genel kurallar `AGENTS.md` 
 ### Arda'nın cevapları (24 Aralık 2026)
 
 1. Jam: Hem Spotirust hem normal Spotify kullananlarla çalışsın. Spotify'ın kendisiyle olmuyorsa Spotirust kullanıcıları kendi arasında başlatabilsin. Ayrı bir iş olarak planlanıyor.
+   Güncellendi (24 Aralık 2026): Yalnızca Spotirust kullananlar arasında olacak, "Kararlar" bölümüne bak.
 2. Tema tuşu: Ayarlar'ın sağ üstüne. Basınca ana tema ile mini oynatıcı teması aynı olur, başka bir şey değişmez.
 3. Güncelleme: Uygulama yeni açılıyorsa güncelleme hemen iner, uygulama kapanıp yeni sürümle açılır. O sırada müzik çalıyorsa sol üstteki ayarlar simgesinde sarı ünlem, Sistem düğmesinin içinde sağda sarı nokta çıkar. Kullanıcı Güncelle'ye basınca güncellenip yeniden açılır.
    Uygulama açık ama müzik çalmıyorken gelen güncelleme sorulmadı. Yorum: o zaman da sarı işaret çıkar.

@@ -1953,7 +1953,7 @@ impl App {
         c.round(r, 15, LINE);
         c.round(Rect(x + 1, y + 1, width - 2, height - 2), 14, PANEL);
         c.text(
-            Rect(x + 18, y + 8, width - 75, 36),
+            Rect(x + 18, y + 8, width - 135, 36),
             "Sıradaki şarkılar",
             18,
             700,
@@ -1962,6 +1962,13 @@ impl App {
         let close = Rect(x + width - 45, y + 8, 34, 34);
         let hot = self.target(close, Action::ToggleQueue);
         c.icon(close, "\u{e711}", 14, if hot { GREEN } else { DIM });
+        self.button(
+            c,
+            Rect(x + width - 107, y + 10, 56, 30),
+            "Jam",
+            false,
+            Action::Jam,
+        );
         c.fill(Rect(x + 15, y + 51, width - 30, 1), LINE);
         if self.queue.items.is_empty() {
             c.center(
