@@ -1,6 +1,6 @@
 # Sürüm notları
 
-## Yayınlanmadı
+## v0.7.2
 
 ### Listeler ve arama
 
