@@ -155,6 +155,17 @@ fn credits(obj: &Json) -> Vec<(String, String)> {
         .filter(|(_, name)| !name.is_empty())
         .collect()
 }
+/// Spotify may leave this field out.
+fn genres(artist: &Json) -> Vec<String> {
+    let Ok(list) = artist.GetNamedArray(&"genres".into()) else {
+        return vec![];
+    };
+    (0..list.Size().unwrap_or_default())
+        .filter_map(|i| list.GetStringAt(i).ok())
+        .map(|s| s.to_string())
+        .filter(|s| !s.trim().is_empty())
+        .collect()
+}
 fn names(artists: &[(String, String)]) -> String {
     artists
         .iter()
@@ -1118,6 +1129,20 @@ impl Web {
                 };
                 return Ok(Reply::ArtistInfo(artist));
             }
+            Command::Genres(id) => {
+                if !valid_id(id) {
+                    return Err(fail("Sanatçı bulunamadı."));
+                }
+                let row = self.api("GET", &format!("/artists/{id}"), None)?;
+                return Ok(Reply::Genres(row.as_ref().map(genres).unwrap_or_default()));
+            }
+            Command::Similar(query, offset) => {
+                let search = View::Search(query.clone(), Kind::Track);
+                let data = self
+                    .api("GET", &route(&search, *offset)?, None)?
+                    .ok_or_else(|| fail("Öneriler alınamadı."))?;
+                return Ok(Reply::Page(page(&data, &search)?));
+            }
             Command::TrackInfo(id) => {
                 if !valid_id(id) {
                     return Err(fail("Geçersiz şarkı."));
@@ -1405,6 +1430,39 @@ mod tests {
         assert_eq!(song.album_id, "rec");
         assert_eq!(song.artists[1].0, "mavi");
         assert!(web.writes.is_empty());
+    }
+    #[test]
+    fn suggestions_read_genres_and_search_songs() {
+        let mut web = Web {
+            expires: Some(Instant::now() + Duration::from_secs(600)),
+            ..Default::default()
+        };
+        web.responses.extend([
+            (200, r#"{"id":"ada","genres":["indie rock",""]}"#.into()),
+            (200, r#"{"id":"ada"}"#.into()),
+            (
+                200,
+                format!(r#"{{"tracks":{{"items":[{SONG}],"next":null}}}}"#),
+            ),
+        ]);
+        let cancel = AtomicBool::new(false);
+        for expected in [vec!["indie rock"], vec![]] {
+            let reply = web.handle(&Command::Genres("ada".into()), &cancel);
+            assert!(matches!(reply, Ok(Reply::Genres(g)) if g == expected));
+        }
+        let reply = web.handle(
+            &Command::Similar("genre:\"indie rock\"".into(), 10),
+            &cancel,
+        );
+        assert!(matches!(reply, Ok(Reply::Page(p)) if p.items[0].title == "Kıyı"));
+        assert_eq!(
+            route(
+                &View::Search("genre:\"indie rock\"".into(), Kind::Track),
+                10
+            )
+            .unwrap(),
+            "/search?type=track&q=genre%3A%22indie%20rock%22&limit=10&offset=10"
+        );
     }
     #[test]
     fn multi_search_and_artist_discography() {

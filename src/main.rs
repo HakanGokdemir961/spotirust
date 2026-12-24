@@ -164,7 +164,7 @@ struct SaveTrack {
     uri: String,
     playlist: Option<String>,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum Command {
     DeleteList(String),
     AddTo(String, Item),
@@ -174,7 +174,10 @@ enum Command {
     Queue,
     Renew(Option<SaveTrack>),
     Save(SaveTrack),
-    RemoveTrack { playlist: String, uri: String },
+    RemoveTrack {
+        playlist: String,
+        uri: String,
+    },
     Poll,
     Toggle,
     Pause,
@@ -192,12 +195,16 @@ enum Command {
     PlaylistInfo(String),
     TrackInfo(String),
     ArtistInfo(String, String),
+    /// Genres of the artist with this id.
+    Genres(String),
+    /// Songs for a search text, for suggestions.
+    Similar(String, u32),
     Recent,
     Restore,
     Login(String),
     Logout,
 }
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct PlaylistDraft {
     id: Option<String>,
     title: String,
@@ -222,6 +229,7 @@ enum Reply {
     PlaylistInfo(Option<Item>),
     TrackInfo(Item),
     ArtistInfo(Option<Item>),
+    Genres(Vec<String>),
     Stored,
     NoAccount,
     Offline(String),

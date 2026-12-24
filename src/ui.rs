@@ -19,6 +19,7 @@ mod offline;
 mod queue;
 mod radio;
 mod scroll;
+mod similar;
 mod system;
 pub(crate) use system::{update_in_place, wait_for_exit, UPDATE, UPDATED};
 mod volume;
@@ -74,6 +75,8 @@ enum Action {
     Fold,
     RefreshShelf,
     ToggleHistory,
+    AddSimilar(Item),
+    MoreSimilar,
     ShufflePlaylist(String),
     Item(Item),
 }
@@ -247,6 +250,7 @@ struct App {
     last_added: Option<SaveTrack>,
     track_covers: PlaylistCovers,
     artist_profiles: std::collections::HashMap<(String, String), Option<Item>>,
+    similar: similar::Similar,
     artist_pending: bool,
     artist_retry: std::collections::HashMap<(String, String), Instant>,
     view: View,
@@ -330,6 +334,7 @@ impl App {
             track_covers: Default::default(),
             queue: Default::default(),
             artist_profiles: Default::default(),
+            similar: Default::default(),
             artist_pending: false,
             artist_retry: Default::default(),
             view: View::Discover,
@@ -697,7 +702,7 @@ impl App {
         } else if self.view == View::Home {
             self.history.len().saturating_sub(1)
         } else {
-            self.items.len().div_ceil(self.columns)
+            self.items.len().div_ceil(self.columns) + self.similar_rows()
         };
         (count as f32 - self.capacity).max(0.)
     }
@@ -843,6 +848,7 @@ impl App {
         self.pending_shuffle = None;
         self.covers = PlaylistCovers::default();
         self.artist_profiles.clear();
+        self.similar = Default::default();
         self.artist_pending = false;
         self.artist_retry.clear();
         self.connected = false;
@@ -945,6 +951,11 @@ impl App {
                 self.saved = saved;
             }
             if !matches!(outcome, Ok(Reply::Expired(_))) {
+                if matches!(cmd, Command::Genres(_) | Command::Similar(..)) {
+                    self.similar_reply(&cmd, outcome);
+                    dirty = true;
+                    continue;
+                }
                 if self.solo.enabled()
                     && !matches!(
                         cmd,
@@ -1106,7 +1117,7 @@ impl App {
                     self.disconnect();
                     self.tell("Hesap bağlantısı kesildi. Yerel oturum silindi.");
                 }
-                Ok(Reply::Stored) => {}
+                Ok(Reply::Stored | Reply::Genres(_)) => {}
                 Ok(Reply::NeedPermission) => {
                     if let Command::Save(track) = cmd {
                         self.renew_permissions(Some(track));
@@ -1133,8 +1144,10 @@ impl App {
                     self.tell("Liste kitaplığından kaldırıldı.")
                 }
                 Ok(Reply::Added(name)) => {
-                    if let Command::AddTo(_, list) = &cmd {
-                        if matches!(&self.view,View::Playlist(v) if v.uri==list.uri) {
+                    if let Command::AddTo(uri, list) = &cmd {
+                        if !self.similar_added(uri, &list.uri, true)
+                            && matches!(&self.view,View::Playlist(v) if v.uri==list.uri)
+                        {
                             self.navigate(self.view.clone(), 0)
                         }
                     }
@@ -1256,6 +1269,9 @@ impl App {
                 }
                 Ok(Reply::Refresh) => self.next_poll = now + Duration::from_millis(400),
                 Err(e) => {
+                    if let Command::AddTo(uri, list) = &cmd {
+                        self.similar_added(uri, &list.uri, false);
+                    }
                     if let Command::PlayInList(id, uri) = &cmd {
                         if api::valid_id(id) {
                             // Ignore late failures after a different selection or confirmed playback.
@@ -1349,6 +1365,7 @@ impl App {
         }
         self.fetch_recent_info();
         self.fetch_artist_profile(now);
+        dirty |= self.fetch_similar();
         if !self.restoring && self.retry_at.is_some_and(|t| now >= t) {
             self.restoring = self.send(Command::Restore);
             dirty = true;
@@ -1696,6 +1713,8 @@ impl App {
             }
             Action::Fold => self.shelf.folded = !self.shelf.folded,
             Action::Compact => self.shelf.compact = !self.shelf.compact,
+            Action::AddSimilar(item) => self.add_similar(item),
+            Action::MoreSimilar => self.more_similar(),
             Action::RefreshShelf => self.fetch_shelf(if self.shelf.lists.is_empty() {
                 0
             } else {
@@ -2409,9 +2428,11 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             WM_RBUTTONUP if !app.mini => {
                 let uri = match app.hit(point).map(|(_, a)| a) {
-                    Some(Action::Item(i)) => Some(i.uri),
+                    Some(Action::Item(i) | Action::AddSimilar(i)) => Some(i.uri),
                     Some(Action::Send(
-                        Command::Enqueue(uri) | Command::RemoveTrack { uri, .. },
+                        Command::Play(uri)
+                        | Command::Enqueue(uri)
+                        | Command::RemoveTrack { uri, .. },
                     )) => Some(uri),
                     Some(Action::SongLink(_) | Action::AddTrack) => {
                         app.player.as_ref().map(|p| p.item.uri.clone())
@@ -3624,6 +3645,32 @@ mod tests {
             );
             assert!(app.targets.iter().any(|(_, a)| matches!(a,
                 Action::Send(Command::RemoveTrack { uri, .. }) if uri == "spotify:track:1")));
+
+            // Suggestions scroll in below the last song.
+            app.similar.show(
+                "list",
+                "anadolu rock",
+                (10..15)
+                    .map(|i| song(i, &format!("Öneri {i}"), "Lale Deniz"))
+                    .collect(),
+            );
+            app.loading = false;
+            app.theme.2 = MiniTheme::Classic;
+            frame(&mut app, "similar-top", w, h);
+            app.scroll_rows(99.);
+            app.scroll.at = app.scroll.to;
+            app.mouse = (984, 540);
+            frame(&mut app, "similar", w, h);
+            assert!(matches!(app.hit(app.mouse),
+                Some((_, Action::AddSimilar(i))) if i.uri == "spotify:track:14"));
+            assert!(matches!(app.hit((400, 540)),
+                Some((_, Action::Send(Command::Play(uri)))) if uri == "spotify:track:14"));
+            assert!(app
+                .targets
+                .iter()
+                .any(|(_, a)| matches!(a, Action::MoreSimilar)));
+            frame(&mut app, "similar", 874, 590);
+            app.mouse = (-1, -1);
 
             app.mini = true;
             app.meter.levels = std::array::from_fn(|i| 0.45 + 0.3 * (i as f32 * 0.7).sin());

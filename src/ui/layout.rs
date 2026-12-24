@@ -208,6 +208,14 @@ impl App {
                 let tip = Rect(r.0 - 78, r.1 - 32, 116, 30);
                 c.round(tip, 8, HOVER);
                 c.center(tip, "Sıraya ekle", 14, 600, INK);
+            } else if let Some((r, Action::AddSimilar(_))) = self.hit(self.mouse) {
+                let tip = Rect(r.0 - 78, r.1 - 32, 116, 30);
+                c.round(tip, 8, HOVER);
+                c.center(tip, "Bu listeye ekle", 14, 600, INK);
+            } else if let Some((r, Action::MoreSimilar)) = self.hit(self.mouse) {
+                let tip = Rect(r.0 - 118, r.1 - 32, 156, 30);
+                c.round(tip, 8, HOVER);
+                c.center(tip, "Başka şarkılar öner", 14, 600, INK);
             } else if let Some((r, Action::Send(Command::RemoveTrack { .. }))) =
                 self.hit(self.mouse)
             {
@@ -1694,7 +1702,7 @@ impl App {
             if history {
                 self.history.len().saturating_sub(1)
             } else {
-                self.items.len()
+                self.items.len() + self.similar_rows()
             },
         );
         let width = w - X - 32;
@@ -1703,6 +1711,7 @@ impl App {
         } else {
             &self.items[..]
         };
+        let count = data.len();
         let (first, part) = self.scroll.first();
         let shown = self.capacity.ceil() as usize + 1;
         // Covers of the next screen are requested before it scrolls in.
@@ -1714,10 +1723,13 @@ impl App {
             .collect::<Vec<_>>();
         let tracks = self.view != View::Lists;
         if tracks {
+            if !history && first + shown * 2 > self.items.len() {
+                rows.extend_from_slice(self.similar_items());
+            }
             self.track_covers.trim(&rows);
             self.track_covers.load(&rows, false);
         }
-        rows.truncate(shown);
+        rows.truncate(shown.min(count.saturating_sub(first)));
         self.begin_scroll(c, Rect(X, y, width, height), part, 56);
         for (i, item) in rows.into_iter().enumerate() {
             let yy = y + i as i32 * 56;
@@ -1893,6 +1905,10 @@ impl App {
                 c.icon(Rect(duration_x, yy, 60, 54), "\u{e76c}", 14, DIM);
             }
         }
+        if !history {
+            let after = y + (count as i32 - first as i32) * 56;
+            self.similar_section(c, w, after, Rect(X, y, width, height));
+        }
         self.end_scroll(c);
     }
     fn remove_button(&mut self, c: &mut Canvas, r: Rect, playlist: String, uri: &str) {
@@ -1917,7 +1933,7 @@ impl App {
             if hover { 0xff9095 } else { DIM },
         );
     }
-    fn enqueue_button(&mut self, c: &mut Canvas, r: Rect, item: &Item) {
+    pub(super) fn enqueue_button(&mut self, c: &mut Canvas, r: Rect, item: &Item) {
         let hot = self.target(r, Action::Send(Command::Enqueue(item.uri.clone())));
         if hot {
             c.round(r, 9, HOVER);

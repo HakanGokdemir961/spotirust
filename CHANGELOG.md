@@ -1,5 +1,23 @@
 # Sürüm notları
 
+## Yayınlanmadı
+
+### Listeler ve arama
+
+- Listelerde, aramada, sırada ve sol menüde kaydırma akıcı hale geldi. Satırlar artık atlamıyor, yalnızca kayan bölüm yeniden çiziliyor.
+- Arama, Enter’a basmadan yazarken sonuç gösteriyor.
+- Çalma listelerinin sonunda **Önerilen şarkılar** bölümü var. Listede en çok geçen sanatçıların müzik türünden ve kendi şarkılarından seçilir. Artı ile listeye ekleyebilir, yenileme simgesiyle başka şarkılar isteyebilirsin.
+
+### Güncelleme
+
+- Uygulama açılırken yeni sürüm varsa kendiliğinden iner ve Spotirust yeni sürümle yeniden açılır. **Ayarlar → Sistem** bölümünden kapatabilirsin.
+- Uygulama açıkken yeni sürüm çıkarsa ayarlar simgesinde sarı ünlem, **Sistem** sekmesinde sarı nokta görünür. **Güncelle** dediğinde uygulama güncellenip yeniden açılır.
+
+### Temalar
+
+- Ayarların sağ üstündeki düğme ana pencerenin ve mini oynatıcının temasını eşitler.
+- Yunuslar mini oynatıcısındaki ekleme simgesi yenilendi. Ekleme sürerken ve bittiğinde görünümü değişir.
+
 ## v0.7.1
 
 ### Güncelleme

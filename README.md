@@ -12,11 +12,11 @@ Sol menüdeki **+** ile yeni bir gizli Spotify listesi oluştur. Bir listeyi aç
 
 [Spotify Web API](https://developer.spotify.com/documentation/web-api) tam şarkı dosyaları sağlamaz. Spotify Premium indirmelerini [resmî uygulamada](https://support.spotify.com/us/article/listen-offline/) yönetebilirsin. Bir listenin **Spotify’da aç** bağlantısı seni o listeye götürür.
 
-**Ayarlar → Ana oynatıcı teması** ve **Mini oynatıcı teması** sekmelerinden Klasik, Yunuslar, Örümcek, Winamp ve Retrowave seçeneklerini bağımsız seçebilirsin. Ana pencere çizimleri video kullanmaz. Her sekmenin kendi renk seçenekleri vardır. Mini oynatıcının teması ve rengi ana pencereyi etkilemez.
+**Ayarlar → Ana oynatıcı teması** ve **Mini oynatıcı teması** sekmelerinden Klasik, Yunuslar, Örümcek, Winamp ve Retrowave seçeneklerini bağımsız seçebilirsin. Ana pencere çizimleri video kullanmaz. Her sekmenin kendi renk seçenekleri vardır. Mini oynatıcının teması ve rengi ana pencereyi etkilemez. Sağ üstteki **Temaları eşle** düğmesi, açık sekmedeki temayı diğer oynatıcıya da uygular.
 
 ## Arama
 
-Üstteki arama çubuğuna tıkla veya **Ctrl+K** ile bir ad yazıp Enter’a bas. **Tümü** sonuçlarını şarkı, sanatçı, albüm veya çalma listesi olarak filtreleyebilirsin. Sanatçıya tıklayarak albümlerini, albüme tıklayarak şarkılarını aç. **Geri** veya Esc ile önceki görünüme dön. Uygulama içindeki katalog ve Spotify geçmişi için Web API erişimi gerekir.
+Üstteki arama çubuğuna tıkla veya **Ctrl+K** ile bir ad yaz. Sonuçlar sen yazarken gelir, Enter beklemeden arar. **Tümü** sonuçlarını şarkı, sanatçı, albüm veya çalma listesi olarak filtreleyebilirsin. Sanatçıya tıklayarak albümlerini, albüme tıklayarak şarkılarını aç. **Geri** veya Esc ile önceki görünüme dön. Uygulama içindeki katalog ve Spotify geçmişi için Web API erişimi gerekir.
 
 [Windows x64 sürümleri](https://github.com/HakanGokdemir961/spotirust/releases) · [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
 
@@ -54,7 +54,7 @@ Sol menüdeki **+** ile yeni bir gizli Spotify listesi oluştur. Bir listeyi aç
 | Ses düzeyi | Spotify’dan ayarlanır | Destekleyen cihazlarda ses çubuğu |
 | Mini oynatıcı | Var | Var |
 
-Arama sonuçlarında ve kitaplığında fare tekerleğiyle aşağı kaydırdıkça yeni sonuçlar listenin sonuna eklenir. Ses çubuğundaki noktayı sürükleyebilir veya çubuğun üzerinde fare tekerleğini kullanabilirsin. Soloist veya Spotify Connect etkinken Spotirust, Windows’ta kullanılabilen oynat/duraklat, durdur, önceki ve sonraki medya tuşlarını arka planda da dinler. Ses tuşları sistem sesini yönetir.
+Arama sonuçlarında ve kitaplığında fare tekerleğiyle aşağı kaydırdıkça yeni sonuçlar listenin sonuna eklenir. Bir çalma listesinin sonunda, listedeki sanatçılara ve onların türüne göre Spotify aramasından seçilen **Önerilen şarkılar** yer alır. Ses çubuğundaki noktayı sürükleyebilir veya çubuğun üzerinde fare tekerleğini kullanabilirsin. Soloist veya Spotify Connect etkinken Spotirust, Windows’ta kullanılabilen oynat/duraklat, durdur, önceki ve sonraki medya tuşlarını arka planda da dinler. Ses tuşları sistem sesini yönetir.
 
 Mini oynatıcıyı taşımak için ekranın düğme ve kaydırıcı olmayan bir yerinden tutup sürükle. Ana pencereye dönmek için oklu genişletme tuşuna bas.
 
@@ -123,7 +123,7 @@ Bu özellik Spotify Web API bağlantısı gerektirir. Ekleme izni eksikse **+** 
 
 **Ayarlar → Ana oynatıcı teması** bölümünde arka plan, vurgu ve yazı renklerini seçebilirsin. **Mini oynatıcı teması** bölümünde ekran ve ışık rengini değiştirebilirsin. Renkleri sıfırlamak yalnızca o sekmeyi etkiler.
 
-**Ayarlar → Sistem** bölümünde Windows oturum açılışında çalıştırmayı ve otomatik güncellemeyi ayrı ayrı açabilirsin. İkisi de başlangıçta kapalıdır. Spotirust açılışta GitHub üzerinden son kararlı sürümü bir kez kontrol eder. Otomatik güncelleme kapalıysa yeni sürüm bildirimi alırsın. **Güncelle** ile Windows paketini indirip kurabilirsin. Paket boyutu ve SHA-256 özeti doğrulanır. Yeni sürüm aynı konumda kalır ve bir sonraki açılışta çalışır. Spotirust `C:\` veya `Program Files` gibi korumalı bir konumdaysa Windows güncelleme için izin ister.
+**Ayarlar → Sistem** bölümünde Windows oturum açılışında çalıştırmayı ve otomatik güncellemeyi ayrı ayrı açabilirsin. Otomatik güncelleme başlangıçta açık, Windows ile çalıştırma kapalıdır. Spotirust açılışta ve her saat GitHub üzerinden son kararlı sürümü kontrol eder. Açılışta bulunan sürüm kendiliğinden kurulur ve uygulama yeniden açılır. Uygulama açıkken çıkan sürüm ayarlar simgesinde sarı ünlemle, **Sistem** sekmesinde sarı noktayla gösterilir ve **Güncelle** ile kurulur. Paket boyutu ve SHA-256 özeti doğrulanır. Spotirust `C:\` veya `Program Files` gibi korumalı bir konumdaysa Windows güncelleme için izin ister.
 
 Bir Spotify şarkısına sağ tıklayıp eklemek istediğin listeyi seç. Hedefte yazma iznin yoksa başka listeye kayıt yapılmaz. Liste başlığındaki çöp kutusu onaydan sonra listeyi kitaplığından kaldırır. Liste satırındaki bir şarkıyı başlatmak karışık çalmayı kapatır ve o şarkıdan itibaren listeyi çalar.
 
