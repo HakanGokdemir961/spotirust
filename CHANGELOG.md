@@ -7,10 +7,6 @@
 - Soloist'te bir liste, albüm veya sanatçı bitince hep aynı öneriler çalmıyor. Spotirust, dinlediğin sanatçılara ve türlere göre farklı şarkılar seçip sıraya ekler. **Tekrar** açıksa liste başa döner.
 - Sanatçı sayfasına **Çal** düğmesi eklendi. **Karıştır** açıksa sanatçının şarkıları karışık, kapalıysa en popüler olanlardan başlayarak çalar.
 
-### Jam
-
-- **Sıra** panelindeki **Jam** düğmesiyle arkadaşlarınla aynı anda dinleyebilirsin. Jam'i başlatan kişi müziği yönetir, diğerleri davet koduyla katılıp sıraya şarkı ekler. Herkesin Spotirust kullanması ve müziği kendi hesabından çalması gerekir.
-
 ### Açılış
 
 - Uygulama her zaman ana sayfada açılır.

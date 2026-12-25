@@ -121,6 +121,8 @@ Soloist'te bir çalma listesi, albüm veya sanatçı bitince Spotirust, çalan s
 
 ### Jam
 
+Jam henüz yayınlanan sürümlerde görünmez. Yalnızca `SPOTIRUST_JAM_SERVER` ile sunucu adresi verilen derlemelerde açılır.
+
 Arkadaşlarınla aynı anda dinlemek için **Sıra** panelindeki **Jam** düğmesinden **Jam başlat** seçeneğine bas ve kopyalanan `JAM-…` kodunu gönder. Katılmak için **Kodla katıl** seçeneğine bas, kodu arama kutusuna yapıştır ve Enter'a bas. En fazla 10 kişi katılabilir.
 
 - Müziği yalnızca Jam'i başlatan kişi yönetir. Diğerleri **sıraya ekle** simgesiyle onun sırasına şarkı gönderebilir.

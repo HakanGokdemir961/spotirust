@@ -1972,13 +1972,15 @@ impl App {
         let close = Rect(x + width - 45, y + 8, 34, 34);
         let hot = self.target(close, Action::ToggleQueue);
         c.icon(close, "\u{e711}", 14, if hot { GREEN } else { DIM });
-        self.button(
-            c,
-            Rect(x + width - 107, y + 10, 56, 30),
-            "Jam",
-            self.jam.active(),
-            Action::Jam,
-        );
+        if jam::available() {
+            self.button(
+                c,
+                Rect(x + width - 107, y + 10, 56, 30),
+                "Jam",
+                self.jam.active(),
+                Action::Jam,
+            );
+        }
         c.fill(Rect(x + 15, y + 51, width - 30, 1), LINE);
         if self.queue.items.is_empty() {
             c.center(

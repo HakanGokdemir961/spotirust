@@ -1454,7 +1454,7 @@ impl App {
         };
         // Links play music and only do so after Enter.
         let link = text.contains("://") || text.starts_with("spotify:");
-        let link = link || jam::looks_like_code(&text);
+        let link = link || (jam::available() && jam::looks_like_code(&text));
         if *q == text || link || text.chars().count() == 1 {
             return;
         }
@@ -4293,7 +4293,10 @@ mod tests {
                 .unwrap();
             }
             assert!(matches!(app.hit((749, 230)), Some((_, Action::QueuePanel))));
-            assert!(matches!(app.hit((760, 191)), Some((_, Action::Jam))));
+            assert_eq!(
+                matches!(app.hit((760, 191)), Some((_, Action::Jam))),
+                jam::available()
+            );
             app.click((814, 190));
             assert!(!app.queue.open);
             app.navigate(View::Home, 0);

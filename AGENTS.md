@@ -36,7 +36,7 @@ Jam sunucusu (Node gerekir, `jam-sunucu` içinde):
 
 - Yerelde çalıştır: `npx wrangler dev`, sonra dene: `node deneme.mjs ws://127.0.0.1:8787`
 - Uygulamayla birlikte: `SPOTIRUST_JAM_SERVER=ws://127.0.0.1:8787` ile `cargo test two_apps_meet -- --ignored`
-- Yayın derlemesinde `SPOTIRUST_JAM_SERVER` sunucunun `wss://` adresi, `SPOTIRUST_CLIENT_ID` herkese açık Client ID olmalı.
+- Yayın derlemesinde `SPOTIRUST_JAM_SERVER` sunucunun `wss://` adresi, `SPOTIRUST_CLIENT_ID` herkese açık Client ID olmalı. Jam adresi verilmezse Jam arayüzde görünmez.
 
 Android uygulaması (Flutter gerekir, `mobile` içinde):
 

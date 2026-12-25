@@ -29,6 +29,10 @@ fn server() -> Option<String> {
     (address.starts_with("wss://") || address.starts_with("ws://127.0.0.1:"))
         .then(|| address.to_owned())
 }
+/// Builds without a server address do not show Jam at all.
+pub(super) fn available() -> bool {
+    server().is_some()
+}
 fn random(count: u32) -> Result<Vec<u8>> {
     let mut bytes = windows::core::Array::new();
     Crypto::CopyToByteArray(&Crypto::GenerateRandom(count)?, &mut bytes)?;
@@ -312,6 +316,9 @@ impl App {
     }
     /// Joins with a typed code. Returns false when the text is not one.
     pub(super) fn join_jam(&mut self, text: &str) -> bool {
+        if !available() {
+            return false;
+        }
         let Some(code) = parse_code(text) else {
             if looks_like_code(text) {
                 self.tell("Jam kodu eksik veya hatalı.");

@@ -11,6 +11,7 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 ### Dinleme
 
 - [ ] Jam sunucusu Cloudflare'e yüklenecek, adresi `SPOTIRUST_JAM_SERVER` ile derlemeye eklenecek. Kod ve yerel deneme hazır (0.8), gerçek iki hesapla denenmedi.
+  - 25 Aralık 2026: Sunucu olmadığı için Jam v0.8.0'da gizlendi (`jam::available`). Adres derlemeye eklenince düğme ve kodla katılma kendiliğinden geri gelir, sürüm notuna da o zaman yazılacak.
 - [x] Spotirust'tan Jam başlatma ve Jam'e davet etme. Spotify'ın Jam'i değil, Spotirust'ın kendi özelliği olacak ("Kararlar" bölümüne bak).
 
 ### Arama
