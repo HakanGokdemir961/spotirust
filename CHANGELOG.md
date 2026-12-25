@@ -1,6 +1,6 @@
 # Sürüm notları
 
-## Yayınlanacak
+## v0.8.2
 
 ### Şarkı sözleri
 

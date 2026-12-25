@@ -22,7 +22,7 @@ dependencies = [
 
 [[package]]
 name = "spotirust"
-version = "0.8.0"
+version = "0.8.2"
 dependencies = [
  "windows",
  "windows-core",
