@@ -63,7 +63,7 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
     - Klasik: Sade kalsın, ucunda parlayan bir nokta olsun.
   - [Kod] Çubuk `src/ui/layout.rs` içinde `Action::Seek` ile çiziliyor, ana tema `self.theme.2`. Tıklayıp sarma aynen çalışmalı, süre yazıları çizimin altında kalmamalı.
   - Mini oynatıcının çubukları ayrı (`src/ui/radio.rs`). Arda ana oynatıcıyı gösterdi, mini için istenmedi.
-- [ ] İki yeni tema: yumuşak renkli piksel tema ve gotik tema. İkisi de hem ana oynatıcıda hem mini oynatıcıda olsun. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+- [ ] Üç yeni tema: yumuşak renkli piksel tema, gotik tema ve JDM araba teması. Üçü de hem ana oynatıcıda hem mini oynatıcıda olsun. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
   - Arda tasarımı ajana bıraktı. Adlar, renkler ve çizimler aşağıdaki öneridir, yaparken ekranda ayarlanabilir.
   - **Piksel Bahçe** (yumuşak piksel tema)
     - Renkler: arka plan koyu lavanta `#2b2640`, vurgu şeftali pembesi `#f4a6b7`, yazı krem `#fff3e4`, mini ekran nane yeşili `#a8e6cf`.
@@ -75,9 +75,15 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
     - Ana oynatıcı: Sivri kemerli katedral pencereleri, vitray ışığı, dolunay ve ince demir süslemeler.
     - Mini oynatıcı: Kemerli demir çerçeve, ortada gül pencere şeklinde oynat tuşu. Ekolayzır mum alevleri olur, duraklayınca mumlar söner. Arka planda ara sıra yarasa geçer.
     - İlerleme çubuğu: Dikenli gül dalı uzar, ucunda kırmızı gül durur.
-  - [Kod] `src/theme.rs` `MiniTheme` içine iki yeni tür eklenir, mini çizimler `src/ui/radio/` altında ayrı dosya olur. Ayarlar'daki iki tema sekmesi, **Temaları eşle** ve ayarın kaydedilip okunması da kontrol edilmeli.
+  - **JDM** (gece Tokyo otoyolu)
+    - Renkler: arka plan gece laciverti `#0d111c`, vurgu yarış turuncusu `#ff6a1a`, yazı buz beyazı `#eef3f8`, mini ekran gösterge camgöbeği `#4fe3d0`.
+    - Ana oynatıcı: Yağmurlu gece otoyolu, ıslak asfaltta tabela yansımaları, uzakta şehir ışıkları ve park etmiş, modifiyeli bir Japon spor araba.
+    - Mini oynatıcı: Araba göstergesi görünümü. Soldaki devir saati oynat tuşudur, ibresi müziğin gücüyle oynar. Ekolayzır devir ışıkları gibi yeşilden kırmızıya yanar. Duraklayınca ibre rölantiye iner.
+    - İlerleme çubuğu: Araba yan yan kayarak (drift) ilerler, arkasında lastik izi ve hafif duman bırakır.
+    - Retrowave'deki arabadan farklı dursun: neon gün batımı yok, gerçekçi gece ve gösterge havası var. Marka logosu ve birebir model kullanılmasın.
+  - [Kod] `src/theme.rs` `MiniTheme` içine üç yeni tür eklenir, mini çizimler `src/ui/radio/` altında ayrı dosya olur. Ayarlar'daki iki tema sekmesi, **Temaları eşle** ve ayarın kaydedilip okunması da kontrol edilmeli.
   - Okunabilirlik önce gelir: şarkı adları süslü veya piksel yazı tipiyle okunmaz hale gelmesin, Türkçe harfler çıksın. Karakterler ve çizimler özgün olsun.
-  - Bütün temaları mobile aktarma işi bu ikisini de kapsar.
+  - Bütün temaları mobile aktarma işi bu üçünü de kapsar.
 
 ### Açılış
 
