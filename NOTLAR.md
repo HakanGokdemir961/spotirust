@@ -63,6 +63,21 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
     - Klasik: Sade kalsın, ucunda parlayan bir nokta olsun.
   - [Kod] Çubuk `src/ui/layout.rs` içinde `Action::Seek` ile çiziliyor, ana tema `self.theme.2`. Tıklayıp sarma aynen çalışmalı, süre yazıları çizimin altında kalmamalı.
   - Mini oynatıcının çubukları ayrı (`src/ui/radio.rs`). Arda ana oynatıcıyı gösterdi, mini için istenmedi.
+- [ ] İki yeni tema: yumuşak renkli piksel tema ve gotik tema. İkisi de hem ana oynatıcıda hem mini oynatıcıda olsun. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+  - Arda tasarımı ajana bıraktı. Adlar, renkler ve çizimler aşağıdaki öneridir, yaparken ekranda ayarlanabilir.
+  - **Piksel Bahçe** (yumuşak piksel tema)
+    - Renkler: arka plan koyu lavanta `#2b2640`, vurgu şeftali pembesi `#f4a6b7`, yazı krem `#fff3e4`, mini ekran nane yeşili `#a8e6cf`.
+    - Ana oynatıcı: Pastel gökyüzü, piksel bulutlar, tepeler ve çiçekler. Köşeler yuvarlak yerine basamaklı.
+    - Mini oynatıcı: El konsolu görünümü. Ekranında çimende uyuyan bir kedi, müzik çalınca kulağı ve kuyruğu oynar, duraklayınca uyur. Ekolayzır çiçek saplarının boyu olur.
+    - İlerleme çubuğu: Çimen uzar, ucunda kedi yürür, geçtiği yerde çiçek açar.
+  - **Gotik**
+    - Renkler: arka plan siyaha yakın mor `#120e16`, vurgu kan kırmızısı `#b3202e`, yazı kemik beyazı `#e8dfd0`, mini ekran mum sarısı `#e0a84e`.
+    - Ana oynatıcı: Sivri kemerli katedral pencereleri, vitray ışığı, dolunay ve ince demir süslemeler.
+    - Mini oynatıcı: Kemerli demir çerçeve, ortada gül pencere şeklinde oynat tuşu. Ekolayzır mum alevleri olur, duraklayınca mumlar söner. Arka planda ara sıra yarasa geçer.
+    - İlerleme çubuğu: Dikenli gül dalı uzar, ucunda kırmızı gül durur.
+  - [Kod] `src/theme.rs` `MiniTheme` içine iki yeni tür eklenir, mini çizimler `src/ui/radio/` altında ayrı dosya olur. Ayarlar'daki iki tema sekmesi, **Temaları eşle** ve ayarın kaydedilip okunması da kontrol edilmeli.
+  - Okunabilirlik önce gelir: şarkı adları süslü veya piksel yazı tipiyle okunmaz hale gelmesin, Türkçe harfler çıksın. Karakterler ve çizimler özgün olsun.
+  - Bütün temaları mobile aktarma işi bu ikisini de kapsar.
 
 ### Açılış
 
