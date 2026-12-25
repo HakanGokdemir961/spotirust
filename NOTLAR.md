@@ -37,6 +37,14 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 
 - [x] Çalma listelerinin altında şarkı önerileri olsun.
 
+### Şarkı indirme
+
+- [ ] Kendi çalma listelerimizden, sanatçılardan ve benzeri yerlerden şarkı indirme seçeneği olsun. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+  - Engel: README ve sürüm notlarına göre Web API tam şarkı dosyası vermiyor. Spotify'ın çevrimdışı indirmesi yalnızca resmî uygulamada yönetiliyor.
+  - [Tahmin] Spotify sesini kaydetmek veya korumasını aşmak Spotify kurallarına aykırı olur, hesapları ve API erişimini riske atar. 25 Aralık 2026'da kural sayfası açılamadı, başlamadan önce [Developer Policy](https://developer.spotify.com/policy.md) okunmalı.
+  - [Kod] Bilgisayardaki dosyaları çalan ayrı bir bölüm var: `src/ui/offline.rs`, İndirilenler içindeki `Spotirust` klasörünü kullanıyor.
+  - [Tahmin] Kurallara uygun seçenekler: listeyi indirmek için Spotify uygulamasına yönlendirmek veya kullanıcının kendi dosyalarını ve indirmeye izin veren kaynakları çalmak.
+
 ### Temalar ve ayarlar
 
 - [x] Oynatıcı temalarını eşleştirme tuşu. Ayarlar'da Sistem tuşunun yanına konacak.
