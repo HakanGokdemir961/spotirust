@@ -56,7 +56,7 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 - [x] Yunuslar temasında, mini oynatıcıdaki şarkı ekleme (artı) simgesi çirkin duruyor, iyileştirilsin.
 - [ ] Ana oynatıcının altındaki ilerleme çubuğu temaya göre farklı görünsün. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
   - Örümcek: Çubuğun başında Örümcek Adam'ın kolu dursun, şarkı ilerledikçe bileğinden çıkan ağ uzasın.
-  - Diğer temaların her birine kendine özgü bir çubuk yapılsın. Aşağıdakiler öneri, Arda onaylamadı:
+  - Diğer temaların her birinin kendine özgü çubuğu olsun. Arda aşağıdakileri onayladı (25 Aralık 2026):
     - Yunuslar: Dalga ilerlesin, ucunda yunus yüzsün.
     - Retrowave: Neon yol uzasın, ucunda araba gitsin.
     - Winamp: Eski Winamp'teki gibi bölmeli çubuk ve kare tutamaç.
