@@ -70,6 +70,14 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 - [ ] Mobil uygulamaya Jam eklenecek. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
   - [Kod] Masaüstündeki Jam istemcisi `src/ui/jam.rs`, sunucusu `jam-sunucu/`. Mobil istemci aynı sunucuyu ve mesajları kullanmalı ki telefon ve bilgisayar aynı Jam'e katılabilsin.
   - Önce "Dinleme" başlığındaki sunucu işi bitmeli. Sunucu adresi mobil derlemeye de verilmeli, adres yoksa Jam masaüstündeki gibi gizli kalmalı.
+- [ ] Masaüstündeki temaların hepsi mobile aktarılsın. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+  - Mobilde Klasik ve Retrowave var. Eksikler: Yunuslar, Örümcek ve Winamp.
+  - [Kod] Masaüstü çizimleri `src/ui/radio.rs`, `src/ui/layout.rs` ve `src/theme.rs` içinde. GDI kodu taşınamaz, temalar Flutter'da yeniden çizilir. Mobil tema seçimi `mobile/lib/ekranlar.dart` içinde.
+- [ ] Mobildeki mini oynatıcı bildirimlerde olsun. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+  - Bildirimden çalan şarkı görülüp oynat/duraklat, önceki ve sonraki kullanılabilsin.
+  - [Kod] Uygulama içindeki mini oynatıcı `mobile/lib/ekranlar.dart` `MiniOynatici`. Bildirim izni ve bildirim kodu henüz yok.
+  - [Tahmin] Uygulama arka plandayken bildirimin güncel kalması için Android servisi gerekebilir. Spotify'ın kendi medya bildirimi de göründüğü için iki bildirim yan yana çıkabilir.
+  - Arda'ya sorulacak: Uygulama içindeki mini oynatıcı da kalsın mı, yoksa yalnızca bildirimde mi olsun?
 
 ### Pasif
 
