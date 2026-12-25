@@ -54,6 +54,15 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 
 - [x] Oynatıcı temalarını eşleştirme tuşu. Ayarlar'da Sistem tuşunun yanına konacak.
 - [x] Yunuslar temasında, mini oynatıcıdaki şarkı ekleme (artı) simgesi çirkin duruyor, iyileştirilsin.
+- [ ] Ana oynatıcının altındaki ilerleme çubuğu temaya göre farklı görünsün. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+  - Örümcek: Çubuğun başında Örümcek Adam'ın kolu dursun, şarkı ilerledikçe bileğinden çıkan ağ uzasın.
+  - Diğer temaların her birine kendine özgü bir çubuk yapılsın. Aşağıdakiler öneri, Arda onaylamadı:
+    - Yunuslar: Dalga ilerlesin, ucunda yunus yüzsün.
+    - Retrowave: Neon yol uzasın, ucunda araba gitsin.
+    - Winamp: Eski Winamp'teki gibi bölmeli çubuk ve kare tutamaç.
+    - Klasik: Sade kalsın, ucunda parlayan bir nokta olsun.
+  - [Kod] Çubuk `src/ui/layout.rs` içinde `Action::Seek` ile çiziliyor, ana tema `self.theme.2`. Tıklayıp sarma aynen çalışmalı, süre yazıları çizimin altında kalmamalı.
+  - Mini oynatıcının çubukları ayrı (`src/ui/radio.rs`). Arda ana oynatıcıyı gösterdi, mini için istenmedi.
 
 ### Açılış
 
