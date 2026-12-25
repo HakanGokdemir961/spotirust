@@ -39,7 +39,7 @@ const BIG: [&str; 36] = [
     "..odmoo",
     "...oo",
 ];
-const SMALL: [&str; 28] = [
+pub(super) const SMALL: [&str; 28] = [
     "................oddooo",
     ".................oddddoo",
     "..................ooddddo",
@@ -70,7 +70,7 @@ const SMALL: [&str; 28] = [
     "..ooo",
 ];
 
-fn swim(c: &Canvas, x: i32, y: i32, scale: i32, art: &[&str]) {
+pub(super) fn swim(c: &Canvas, x: i32, y: i32, scale: i32, art: &[&str]) {
     for (row, line) in art.iter().enumerate() {
         let line = line.as_bytes();
         let mut start = 0;
@@ -105,7 +105,7 @@ fn swim(c: &Canvas, x: i32, y: i32, scale: i32, art: &[&str]) {
 }
 
 /// Two layers of rolling water with foam on the crests. `h` is the depth.
-fn water(c: &Canvas, Rect(x, y, w, h): Rect, pos: u32) {
+pub(super) fn water(c: &Canvas, Rect(x, y, w, h): Rect, pos: u32) {
     let phase = (pos / 200) as f32 * 0.22;
     for (layer, body, crest, length, lift) in [
         (0, 0x0d4a78, 0x2a86bd, 0.085f32, 0),
@@ -161,7 +161,7 @@ pub(super) fn scene(c: &Canvas, Rect(x, y, w, h): Rect, pos: u32) {
 /// The bottom bar keeps its controls clear: dolphins jump in the two gaps
 /// beside the progress bar and the water runs along the lower edge.
 pub(super) fn floor(c: &Canvas, w: i32, y: i32, pos: u32) {
-    let span = (w * 32 / 100).min(500);
+    let span = super::super::layout::progress_span(w);
     let (left, right) = (w / 2 - span / 2 - 54, w / 2 + span / 2 + 54);
     swim(c, left - 48, y + 70, 1, &SMALL);
     splash(c, left - 42, y + 92);

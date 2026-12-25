@@ -12,7 +12,7 @@ Sol menüdeki **+** ile yeni bir gizli Spotify listesi oluştur. Bir listeyi aç
 
 [Spotify Web API](https://developer.spotify.com/documentation/web-api) tam şarkı dosyaları sağlamaz. Spotify Premium indirmelerini [resmî uygulamada](https://support.spotify.com/us/article/listen-offline/) yönetebilirsin. Bir listenin **Spotify’da aç** bağlantısı seni o listeye götürür.
 
-**Ayarlar → Ana oynatıcı teması** ve **Mini oynatıcı teması** sekmelerinden Klasik, Yunuslar, Örümcek, Winamp ve Retrowave seçeneklerini bağımsız seçebilirsin. Ana pencere çizimleri video kullanmaz. Her sekmenin kendi renk seçenekleri vardır. Mini oynatıcının teması ve rengi ana pencereyi etkilemez. Sağ üstteki **Temaları eşle** düğmesi, açık sekmedeki temayı diğer oynatıcıya da uygular.
+**Ayarlar → Ana oynatıcı teması** ve **Mini oynatıcı teması** sekmelerinden Klasik, Yunuslar, Örümcek, Winamp, Retrowave, Piksel Bahçe, Gotik ve JDM seçeneklerini bağımsız seçebilirsin. Ana penceredeki ilerleme çubuğu da seçtiğin temaya göre değişir. Ana pencere çizimleri video kullanmaz. Her sekmenin kendi renk seçenekleri vardır. Mini oynatıcının teması ve rengi ana pencereyi etkilemez. Sağ üstteki **Temaları eşle** düğmesi, açık sekmedeki temayı diğer oynatıcıya da uygular.
 
 ## Arama
 
@@ -63,6 +63,8 @@ Mini oynatıcıyı taşımak için ekranın düğme ve kaydırıcı olmayan bir 
 Mini oynatıcıdaki hoparlör simgeli çubuk sesi, hemen altındaki dama desenli çubuk şeffaflığı ayarlar. Alt çubuğu sağa sürükledikçe pencere %80’e kadar şeffaflaşır. Çubuğun üzerinde fare tekerleğini de kullanabilirsin. Şeffaflık ana pencereye uygulanmaz.
 
 **Ayarlar → Mini oynatıcı teması → Retrowave** seçeneğinde palmiyelerin arasındaki araba gün batımına doğru gider, yol şarkıyla birlikte akar. Aynı tema ana pencerede de seçilebilir.
+
+**Piksel Bahçe** mini oynatıcıyı el konsoluna çevirir: yön tuşlarının ortası oynatır, sağı ve solu şarkı değiştirir, üstü karıştırır, altı tekrarı değiştirir. **Gotik** temada ortadaki gül pencere, **JDM** temasında soldaki devir saati oynatma tuşudur.
 
 **Ayarlar → Mini oynatıcı teması → Yunuslar** seçeneğiyle mini oynatıcıyı oto teybi görünümüne alabilirsin. Soldaki düğmenin halkasını tuttuğunda müzik duraklar. Saat yönünde çevirerek ileri, ters yönde çevirerek geri sarabilirsin. Tam tur 12 saniyedir. Halkayı bıraktığında müzik seçtiğin yerden devam eder. Önceden duraklatılmış bir parça duraklatılmış kalır. Merkeze tıklayarak oynatmayı duraklatabilir veya sürdürebilirsin. Plak efekti bilgisayarın varsayılan ses çıkışında üretilir.
 

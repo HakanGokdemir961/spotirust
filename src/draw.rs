@@ -400,9 +400,9 @@ impl<'a> Canvas<'a> {
         color: u32,
         paint: impl FnOnce(*mut GpGraphics, *mut GpBrush) -> bool,
     ) -> bool {
-        if !self.smooth {
-            return false;
-        }
+        self.smooth && self.brush(color, paint)
+    }
+    fn brush(&self, color: u32, paint: impl FnOnce(*mut GpGraphics, *mut GpBrush) -> bool) -> bool {
         unsafe {
             let mut g = null_mut();
             if GdipCreateFromHDC(self.dc, &mut g) != 0 {
@@ -423,6 +423,9 @@ impl<'a> Canvas<'a> {
         self.round(r, 0, color)
     }
     pub fn round(&self, Rect(x, y, w, h): Rect, r: i32, color: u32) {
+        if self.stepped() && r > 2 {
+            return self.steps(Rect(x, y, w, h), r, color);
+        }
         let Rect(x, y, w, h) = self.place(Rect(x, y, w, h));
         let r = self.scale.px(r);
         if w <= 0 || h <= 0 || self.hidden(Rect(x, y, w, h)) {
@@ -492,6 +495,13 @@ impl<'a> Canvas<'a> {
             {
                 return false;
             }
+            if self.stepped() {
+                let points = self.stairs(r, radius.min(r.2 / 2).min(r.3 / 2));
+                let n = points.len() as i32;
+                let ok = GdipFillPolygonI(g, brush.cast(), points.as_ptr(), n, FillModeWinding);
+                GdipDeleteBrush(brush.cast());
+                return ok == 0;
+            }
             let mut path = null_mut();
             let mut ok = false;
             if GdipCreatePath(FillModeWinding, &mut path) == 0 {
@@ -525,7 +535,106 @@ impl<'a> Canvas<'a> {
                 && GdipFillRectangleI(g, brush, x, y, w, h) == 0
         });
     }
+    /// Filled shape with smooth edges in both windows, `percent` opaque.
+    pub fn polygon(&self, points: &[(f32, f32)], color: u32, percent: u32) {
+        let unit = self.scale.0 as f32 / 96.;
+        let points: Vec<_> = points
+            .iter()
+            .map(|(x, y)| PointF {
+                X: x * unit,
+                Y: y * unit - self.lift as f32,
+            })
+            .collect();
+        let edge = |f: fn(f32, f32) -> f32, start, axis: fn(&PointF) -> f32| {
+            points.iter().map(axis).fold(start, f) as i32
+        };
+        let (left, top) = (
+            edge(f32::min, f32::MAX, |p| p.X),
+            edge(f32::min, f32::MAX, |p| p.Y),
+        );
+        let (right, bottom) = (
+            edge(f32::max, f32::MIN, |p| p.X),
+            edge(f32::max, f32::MIN, |p| p.Y),
+        );
+        if self.hidden(Rect(left, top, right - left + 1, bottom - top + 1)) {
+            return;
+        }
+        self.brush(color, |g, brush| unsafe {
+            let argb = ((255 * percent / 100) << 24) | self.theme.color(color);
+            GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
+            GdipSetSolidFillColor(brush.cast(), argb) == 0
+                && GdipFillPolygon(
+                    g,
+                    brush,
+                    points.as_ptr(),
+                    points.len() as i32,
+                    FillModeWinding,
+                ) == 0
+        });
+    }
+    pub fn disc(&self, x: f32, y: f32, r: f32, color: u32, percent: u32) {
+        let points: [_; 28] = std::array::from_fn(|i| {
+            let a = i as f32 * std::f32::consts::TAU / 28.;
+            (x + r * a.cos(), y + r * a.sin())
+        });
+        self.polygon(&points, color, percent);
+    }
+    pub fn stroke(&self, a: (f32, f32), b: (f32, f32), width: f32, color: u32) {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let n = width / 2. / (dx * dx + dy * dy).sqrt().max(0.01);
+        let (nx, ny) = (-dy * n, dx * n);
+        let points = [
+            (a.0 + nx, a.1 + ny),
+            (b.0 + nx, b.1 + ny),
+            (b.0 - nx, b.1 - ny),
+            (a.0 - nx, a.1 - ny),
+        ];
+        self.polygon(&points, color, 100);
+    }
+    /// The pixel theme of the main window cuts corners in steps.
+    pub fn stepped(&self) -> bool {
+        self.smooth && self.theme.2 == crate::theme::MiniTheme::Pixel
+    }
+    /// How far row `i` of a corner of radius `r` is cut in, in steps.
+    pub fn step(r: i32, i: i32) -> i32 {
+        let size = if r > 8 { 3 } else { 2 };
+        let d = (r - i / size * size) as f32 - size as f32 / 2.;
+        let cut = r as f32 - ((r * r) as f32 - d * d).max(0.).sqrt();
+        (cut / size as f32).round() as i32 * size
+    }
+    /// Outline of a rectangle with stepped corners, in pixels.
+    fn stairs(&self, Rect(x, y, w, h): Rect, r: i32) -> Vec<Point> {
+        let mut left = Vec::new();
+        for i in 0..r {
+            let cut = Self::step(r, i);
+            left.extend([(cut, i), (cut, i + 1)]);
+        }
+        left.push((0, r));
+        let lower: Vec<_> = left.iter().rev().map(|(dx, dy)| (*dx, h - dy)).collect();
+        left.extend(lower);
+        let right: Vec<_> = left.iter().rev().map(|(dx, dy)| (w - dx, *dy)).collect();
+        left.extend(right);
+        left.into_iter()
+            .map(|(dx, dy)| Point {
+                X: self.scale.px(x + dx),
+                Y: self.scale.px(y + dy) - self.lift,
+            })
+            .collect()
+    }
+    fn steps(&self, Rect(x, y, w, h): Rect, r: i32, color: u32) {
+        let r = r.min(w / 2).min(h / 2);
+        for i in 0..r {
+            let cut = Self::step(r, i);
+            for row in [y + i, y + h - 1 - i] {
+                self.fill(Rect(x + cut, row, w - 2 * cut, 1), color);
+            }
+        }
+        self.fill(Rect(x, y + r, w, h - 2 * r), color);
+    }
     pub fn circle(&self, x: i32, y: i32, r: i32, color: u32) {
+        if self.stepped() && r > 5 {
+            return self.steps(Rect(x - r, y - r, 2 * r, 2 * r), r, color);
+        }
         let (x, y, r) = (
             self.scale.px(x),
             self.scale.px(y) - self.lift,

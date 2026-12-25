@@ -11,6 +11,32 @@ pub enum MiniTheme {
     Spider,
     Winamp,
     Retro,
+    Pixel,
+    Gothic,
+    Jdm,
+}
+impl MiniTheme {
+    /// Every theme with its name in the settings file and on screen.
+    pub const ALL: [(Self, &'static str, &'static str); 8] = [
+        (Self::Classic, "classic", "Klasik"),
+        (Self::Dolphins, "dolphins", "Yunuslar"),
+        (Self::Spider, "spider", "Örümcek"),
+        (Self::Winamp, "winamp", "Winamp"),
+        (Self::Retro, "retrowave", "Retrowave"),
+        (Self::Pixel, "pixel", "Piksel Bahçe"),
+        (Self::Gothic, "gothic", "Gotik"),
+        (Self::Jdm, "jdm", "JDM"),
+    ];
+    /// Colour of the mini player's display unless the user has chosen one.
+    pub fn led(self, chosen: u32) -> u32 {
+        match self {
+            _ if chosen != BLUE => chosen,
+            Self::Pixel => 0xa8e6cf,
+            Self::Gothic => 0xe0a84e,
+            Self::Jdm => 0x4fe3d0,
+            _ => BLUE,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme(pub [u32; 4], pub MiniTheme, pub MiniTheme);
@@ -30,7 +56,7 @@ pub fn mix(a: u32, b: u32, p: u32) -> u32 {
     channel(16) | channel(8) | channel(0)
 }
 
-fn contrast(c: u32) -> u32 {
+pub fn contrast(c: u32) -> u32 {
     if (c >> 16) * 299 + ((c >> 8) & 255) * 587 + (c & 255) * 114 > 145000 {
         NAV
     } else {
@@ -54,13 +80,9 @@ impl Theme {
             }
             *c = u32::from_str_radix(part, 16).ok()?;
         }
-        let parse = |s| match s {
-            None | Some("classic") => Some(MiniTheme::Classic),
-            Some("spider") => Some(MiniTheme::Spider),
-            Some("dolphins") => Some(MiniTheme::Dolphins),
-            Some("winamp") => Some(MiniTheme::Winamp),
-            Some("retrowave") => Some(MiniTheme::Retro),
-            _ => None,
+        let parse = |s: Option<&str>| {
+            let s = s.unwrap_or("classic");
+            Some(MiniTheme::ALL.iter().find(|t| t.1 == s)?.0)
         };
         let t = Self(colors, parse(parts.next())?, parse(parts.next())?);
         parts.next().is_none().then_some(t)
@@ -75,6 +97,9 @@ impl Theme {
             MiniTheme::Spider => [0x191f31, 0xff5266, 0xf0f5ff],
             MiniTheme::Winamp => [0x26263f, 0xacff43, 0xf7efd9],
             MiniTheme::Retro => [0x170d2e, 0xff5cb4, 0xfbeeff],
+            MiniTheme::Pixel => [0x2b2640, 0xf4a6b7, 0xfff3e4],
+            MiniTheme::Gothic => [0x120e16, 0xd93a48, 0xe8dfd0],
+            MiniTheme::Jdm => [0x0d111c, 0xff6a1a, 0xeef3f8],
         };
         for (i, v) in palette.into_iter().enumerate() {
             if self.0[i] == Self::default().0[i] {
@@ -100,13 +125,9 @@ impl Theme {
         fs::create_dir_all(path.parent().unwrap())?;
         let mut data = self.0.map(|c| format!("{c:06X}")).join(" ");
         for t in [self.1, self.2] {
-            data.push_str(match t {
-                MiniTheme::Classic => " classic",
-                MiniTheme::Dolphins => " dolphins",
-                MiniTheme::Spider => " spider",
-                MiniTheme::Winamp => " winamp",
-                MiniTheme::Retro => " retrowave",
-            });
+            let (_, name, _) = MiniTheme::ALL.iter().find(|a| a.0 == t).unwrap();
+            data.push(' ');
+            data.push_str(name);
         }
         fs::write(path, data)
     }
@@ -162,6 +183,11 @@ fn four_independent_colors() {
     );
     assert_eq!([BG, GREEN, INK, BLUE].map(|c| t.color(c)), t.0);
     assert_ne!(t.color(0x0b3049), 0x0b3049);
+    for (theme, name, _) in MiniTheme::ALL {
+        let t = Theme::parse(&format!("000001 334455 AABBCC FF0088 {name} {name}")).unwrap();
+        assert_eq!((t.1, t.2), (theme, theme));
+        assert_eq!(theme.led(0xff0088), 0xff0088);
+    }
     assert!(Theme::parse("000000 111111 222222 xyz").is_none());
     assert!(Theme::parse("FFFFFF").is_none());
 }

@@ -2311,6 +2311,25 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 return Some(0);
             }
+            WM_TIMER if wp == 6 => {
+                // Keeps the figure on the progress bar moving. A timer of its own
+                // lets it repaint apart from the banner, not the window between them.
+                if !app.mini
+                    && IsIconic(window) == 0
+                    && app.theme.2 != MiniTheme::Classic
+                    && app.player.as_ref().is_some_and(|p| p.playing)
+                {
+                    let Rect(x, y, w, h) = scale.rect(app.progress_rect(w, h));
+                    let area = RECT {
+                        left: x,
+                        top: y,
+                        right: x + w,
+                        bottom: y + h,
+                    };
+                    InvalidateRect(window, &area, 0);
+                }
+                return Some(0);
+            }
             WM_TIMER if wp == 3 => {
                 if !app.volume.animate() {
                     KillTimer(window, 3);
@@ -2818,6 +2837,7 @@ pub fn run(updated: bool) {
         STATE.with(|s| s.replace(Some((app, res))));
         SetTimer(hwnd, 1, 100, None);
         SetTimer(hwnd, 5, 50, None);
+        SetTimer(hwnd, 6, 100, None);
         ShowWindow(hwnd, SW_SHOWNORMAL);
         let mut message = MSG::default();
         loop {
@@ -3583,13 +3603,7 @@ mod tests {
                     .flat_map(|row| row[..w as usize * 4].iter().copied())
                     .collect::<Vec<_>>()
             };
-            let all = [
-                MiniTheme::Classic,
-                MiniTheme::Dolphins,
-                MiniTheme::Spider,
-                MiniTheme::Winamp,
-                MiniTheme::Retro,
-            ];
+            let all = MiniTheme::ALL.map(|t| t.0);
             // The mini player's theme and light colour never reach the main window.
             for main in all {
                 app.theme = Theme::default();
@@ -3607,6 +3621,44 @@ mod tests {
                     }
                 }
             }
+            // Every progress drawing stays between the time labels and clickable
+            // from the first to the last pixel of the bar.
+            app.view = View::Liked;
+            {
+                let (w, h) = (874, 590);
+                for main in all {
+                    app.theme.2 = main;
+                    let Rect(x, y, span, tall) = app.progress_rect(w, h);
+                    let [start, end, moved] =
+                        [("start", 0), ("end", 200999), ("moved", 200999 - 4321)].map(
+                            |(name, ms)| {
+                                app.player.as_mut().unwrap().position = ms;
+                                frame(&mut app, &format!("{main:?}-{name}"), w, h)
+                            },
+                        );
+                    for px in [x + 2, x + span / 2, x + span - 3] {
+                        let hit = app.hit((px, h - 24));
+                        assert!(matches!(hit, Some((_, Action::Seek))), "{main:?} {px}");
+                    }
+                    assert!(start != end && end != moved, "{main:?}");
+                    let pixel = |f: &[u8], x: i32, y: i32| {
+                        let i = ((y * w + x) * 4) as usize;
+                        [f[i], f[i + 1], f[i + 2]]
+                    };
+                    // The water, grid and road below these three move by themselves.
+                    let moving = matches!(
+                        main,
+                        MiniTheme::Dolphins | MiniTheme::Retro | MiniTheme::Jdm
+                    );
+                    for py in (y..y + tall).filter(|_| !moving) {
+                        for px in [x - 9, x + span + 9] {
+                            let same = pixel(&start, px, py) == pixel(&end, px, py);
+                            assert!(same, "{main:?} {px},{py}");
+                        }
+                    }
+                }
+            }
+            app.player.as_mut().unwrap().position = 78000;
             app.theme = Theme::default();
             app.view = View::Settings;
             for (tab, name) in [
@@ -3702,6 +3754,32 @@ mod tests {
                 app.player.as_mut().unwrap().playing = true;
                 app.updated = Instant::now();
                 frame(&mut app, &format!("mini-{mini:?}"), 600, 162);
+                app.player.as_mut().unwrap().playing = false;
+                frame(&mut app, &format!("paused-{mini:?}"), 600, 162);
+                if matches!(mini, MiniTheme::Pixel | MiniTheme::Gothic | MiniTheme::Jdm) {
+                    // Every control is there and none covers another.
+                    let mut areas: Vec<Rect> = Vec::new();
+                    for found in [
+                        |a: &Action| matches!(a, Action::Send(Command::Shuffle(_))),
+                        |a: &Action| matches!(a, Action::Send(Command::Previous)),
+                        |a: &Action| matches!(a, Action::Send(Command::Toggle)),
+                        |a: &Action| matches!(a, Action::Send(Command::Next)),
+                        |a: &Action| matches!(a, Action::Send(Command::Repeat(_))),
+                        |a: &Action| matches!(a, Action::AddTrack),
+                        |a: &Action| matches!(a, Action::Mini),
+                        |a: &Action| matches!(a, Action::Seek),
+                        |a: &Action| matches!(a, Action::Volume),
+                        |a: &Action| matches!(a, Action::Transparency),
+                    ] {
+                        let (r, _) = app.targets.iter().find(|(_, a)| found(a)).unwrap();
+                        assert!(r.cut(Rect(0, 0, 600, 162)) == *r, "{mini:?}");
+                        for other in &areas {
+                            let Rect(_, _, w, h) = r.cut(*other);
+                            assert!(w == 0 || h == 0, "{mini:?} {},{}", r.0, r.1);
+                        }
+                        areas.push(*r);
+                    }
+                }
             }
             app.theme.1 = MiniTheme::Dolphins;
             app.adding = true;
@@ -4008,10 +4086,10 @@ mod tests {
             }
             app.theme.0 = [1, 2, 3, 4];
             for i in 0..3 {
-                app.click((310 + 185 * i, 412));
+                app.click((310 + 185 * i, 452));
                 assert_eq!(app.picker.take(), Some(i as usize));
             }
-            app.click((740, 357));
+            app.click((740, 398));
             assert_eq!(app.theme.0, [BG, GREEN, INK, 4]);
             app.click((745, 96));
             Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {
@@ -4028,9 +4106,9 @@ mod tests {
             app.click((355, 240));
             assert_eq!(app.theme.1, MiniTheme::Spider);
             assert_eq!(app.theme.2, MiniTheme::Winamp);
-            app.click((315, 412));
+            app.click((315, 452));
             assert_eq!(app.picker.take(), Some(3));
-            app.click((740, 357));
+            app.click((740, 398));
             assert_eq!(app.theme.0, Theme::default().0);
             app.apply_theme(Theme::default());
             Canvas::paint(dc, 874, 590, Rect(0, 0, 874, 590), &mut res, |c| {

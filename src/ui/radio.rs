@@ -1,10 +1,17 @@
+mod deck;
 mod display;
+mod gothic;
+mod jdm;
+mod pixel;
+mod progress;
 mod retro;
 mod sea;
 mod spider;
 mod winamp;
 use super::layout::clock;
 use super::*;
+use deck::Ink;
+pub(super) use progress::progress;
 pub(super) const ICE: u32 = 0xb9faff;
 use crate::theme::{mix, BLUE};
 pub(super) const FAINT: u32 = 0x5294ad;
@@ -32,6 +39,9 @@ pub(super) fn theme_preview(c: &mut Canvas, x: i32, y: i32, mode: MiniTheme, mai
         }
         MiniTheme::Winamp => winamp::preview(c, x, y),
         MiniTheme::Retro => retro::preview(c, x, y),
+        MiniTheme::Pixel => pixel::preview(c, x, y, main),
+        MiniTheme::Gothic => gothic::preview(c, x, y, main),
+        MiniTheme::Jdm => jdm::preview(c, x, y, main),
         MiniTheme::Spider => {
             c.fill(Rect(x + 4, y + 3, 120, 50), 0x1b2131);
             for dx in [6, 119] {
@@ -81,6 +91,9 @@ pub(super) fn emblem(c: &Canvas, theme: MiniTheme, r: Rect, pos: u32) {
             }
         }
         MiniTheme::Dolphins => sea::scene(c, r, pos),
+        MiniTheme::Pixel => pixel::banner(c, r, pos),
+        MiniTheme::Gothic => gothic::banner(c, r, pos),
+        MiniTheme::Jdm => jdm::banner(c, r, pos),
         MiniTheme::Spider => {
             for i in 0..w / 18 + 1 {
                 // Low roofs under the text, taller ones towards the figure.
@@ -160,6 +173,9 @@ impl App {
             MiniTheme::Winamp => return self.winamp(c, &p, pos, toggle),
             MiniTheme::Spider => return self.spider_radio(c, &p, pos, toggle),
             MiniTheme::Retro => return self.retro_radio(c, &p, pos, toggle),
+            MiniTheme::Pixel => return self.pixel_radio(c, &p, pos, toggle),
+            MiniTheme::Gothic => return self.gothic_radio(c, &p, pos, toggle),
+            MiniTheme::Jdm => return self.jdm_radio(c, &p, pos, toggle),
             MiniTheme::Dolphins => {
                 return self.dolphin_radio(c, &p, self.jog.preview(&p, pos), toggle)
             }
@@ -635,6 +651,9 @@ pub(super) fn header(c: &mut Canvas, theme: MiniTheme, w: i32) {
     match theme {
         MiniTheme::Classic => (),
         MiniTheme::Retro => retro::header(c, w),
+        MiniTheme::Pixel => pixel::header(c, w),
+        MiniTheme::Gothic => gothic::header(c, w),
+        MiniTheme::Jdm => jdm::header(c, w),
         MiniTheme::Winamp => {
             for i in 0..4 {
                 c.fill(
@@ -677,6 +696,9 @@ pub(super) fn trim(c: &Canvas, theme: MiniTheme, w: i32, y: i32, pos: u32) {
             sea::floor(c, w, y, pos);
         }
         MiniTheme::Retro => retro::floor(c, w, y, pos),
+        MiniTheme::Pixel => pixel::floor(c, w, y),
+        MiniTheme::Gothic => gothic::floor(c, w, y),
+        MiniTheme::Jdm => jdm::floor(c, w, y, pos),
         MiniTheme::Spider => {
             for i in 0..w / 16 {
                 let h = 3 + i * 7 % 11;

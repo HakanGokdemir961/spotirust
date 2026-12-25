@@ -1,5 +1,17 @@
 # Sürüm notları
 
+## Yayınlanacak
+
+### Yeni temalar
+
+- **Piksel Bahçe:** Pastel gökyüzü, tepeler ve çimende uyuyan kedi. Mini oynatıcı el konsolu görünümünde, ekolayzır çiçek sapları olarak uzar.
+- **Gotik:** Vitray pencereler, dolunay ve demir parmaklıklar. Mini oynatıcıda gül pencere oynatma tuşudur, mumlar müzikle yanar ve duraklayınca söner.
+- **JDM:** Yağmurlu gece otoyolunda turuncu bir spor araba. Mini oynatıcıda devir saati oynatma tuşudur, ibresi müziğin gücüyle oynar.
+
+### İlerleme çubuğu
+
+- Ana oynatıcının ilerleme çubuğu temaya göre değişiyor: Klasik’te parlayan nokta, Yunuslar’da dalga ve yunus, Örümcek’te bilekten çıkan ağ, Winamp’ta bölmeli çubuk, Retrowave’de neon yolda araba, Piksel Bahçe’de çiçek açtıran kedi, Gotik’te dikenli gül, JDM’de kayan araba.
+
 ## v0.8.0
 
 ### Dinleme

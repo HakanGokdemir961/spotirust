@@ -32,7 +32,7 @@ pub(super) fn glow(c: &Canvas, y: i32) -> u32 {
     mix(bg, mix(bg, accent, 17), p as u32)
 }
 /// Card colour on the brighter side of a gradient.
-fn tint(c: &Canvas, percent: u32) -> u32 {
+pub(super) fn tint(c: &Canvas, percent: u32) -> u32 {
     mix(c.theme.color(PANEL), c.theme.color(GREEN), percent)
 }
 /// Rounds the corners of artwork drawn edge to edge inside a card.
@@ -40,13 +40,21 @@ fn round_corners(c: &Canvas, Rect(x, y, w, h): Rect, r: i32) {
     let lift = c.lift();
     for i in 0..r {
         let d = (r - i) as f32 - 0.5;
-        let cut = r - ((r * r) as f32 - d * d).sqrt().round() as i32;
+        let cut = if c.stepped() {
+            Canvas::step(r, i)
+        } else {
+            r - ((r * r) as f32 - d * d).sqrt().round() as i32
+        };
         for row in [y + i, y + h - 1 - i] {
             for left in [x, x + w - cut] {
                 c.fill(Rect(left, row, cut, 1), glow(c, row - lift));
             }
         }
     }
+}
+/// Width of the progress bar in a window of width `w`.
+pub(super) fn progress_span(w: i32) -> i32 {
+    (w * 32 / 100).min(500)
 }
 fn go_search() -> Action {
     Action::Go(View::Search(String::new(), Kind::All))
@@ -93,6 +101,7 @@ impl App {
         c.theme = if self.mini {
             let mut mini = self.theme;
             mini.0[..3].copy_from_slice(&Theme::default().0[..3]);
+            mini.0[3] = mini.1.led(mini.0[3]);
             mini
         } else {
             self.theme.main()
@@ -1030,20 +1039,11 @@ impl App {
             SettingsTab::System => self.system_page(c, width),
             tab => {
                 let main = tab == SettingsTab::MainThemes;
-                for (i, (mode, name)) in [
-                    (MiniTheme::Classic, "Klasik"),
-                    (MiniTheme::Dolphins, "Yunuslar"),
-                    (MiniTheme::Spider, "Örümcek"),
-                    (MiniTheme::Winamp, "Winamp"),
-                    (MiniTheme::Retro, "Retrowave"),
-                ]
-                .into_iter()
-                .enumerate()
-                {
+                for (i, (mode, _, name)) in MiniTheme::ALL.into_iter().enumerate() {
                     let span = (width - 10) / 2;
                     let x = X + i as i32 % 2 * (span + 10);
-                    let y = 124 + i as i32 / 2 * 72;
-                    let r = Rect(x, y, span, 66);
+                    let y = 122 + i as i32 / 2 * 64;
+                    let r = Rect(x, y, span, 60);
                     let hot = self.target(
                         r,
                         if main {
@@ -1055,27 +1055,27 @@ impl App {
                     let selected = mode == if main { self.theme.2 } else { self.theme.1 };
                     c.round(r, 12, if selected { GREEN } else { LINE });
                     c.round(
-                        Rect(x + 2, y + 2, span - 4, 62),
+                        Rect(x + 2, y + 2, span - 4, 56),
                         10,
                         if hot { HOVER } else { PANEL },
                     );
                     if !main {
-                        c.theme.0[3] = self.theme.0[3];
+                        c.theme.0[3] = mode.led(self.theme.0[3]);
                     }
-                    radio::theme_preview(c, x + 10, y + 5, mode, main);
+                    radio::theme_preview(c, x + 10, y + 2, mode, main);
                     c.theme = self.theme.main();
                     c.text(
-                        Rect(x + 148, y, span - 152, 66),
+                        Rect(x + 148, y, span - 152, 60),
                         name,
                         16,
                         700,
                         if selected { GREEN } else { INK },
                     );
                 }
-                c.text(Rect(X, 342, 200, 34), "Renkler", 19, 700, INK);
+                c.text(Rect(X, 382, 200, 34), "Renkler", 19, 700, INK);
                 self.button(
                     c,
-                    Rect(w - 188, 342, 156, 34),
+                    Rect(w - 188, 382, 156, 34),
                     "Renkleri sıfırla",
                     false,
                     Action::ResetColors,
@@ -1089,19 +1089,19 @@ impl App {
                         continue;
                     }
                     let x = X + (i % 3) as i32 * (span + 8);
-                    let r = Rect(x, 382, span, 62);
+                    let r = Rect(x, 422, span, 62);
                     let hot = self.target(r, Action::PickColor(i));
                     c.round(r, 11, if hot { HOVER } else { PANEL });
-                    c.circle(x + 29, 413, 18, DIM);
+                    c.circle(x + 29, 453, 18, DIM);
                     let color = if main {
                         self.theme.main().0[i]
                     } else {
-                        self.theme.0[i]
+                        self.theme.1.led(self.theme.0[i])
                     };
-                    c.circle(x + 29, 413, 16, color);
-                    c.text(Rect(x + 60, 387, span - 65, 26), label, 16, 600, INK);
+                    c.circle(x + 29, 453, 16, color);
+                    c.text(Rect(x + 60, 427, span - 65, 26), label, 16, 600, INK);
                     c.text(
-                        Rect(x + 60, 413, span - 65, 22),
+                        Rect(x + 60, 453, span - 65, 22),
                         &format!("#{color:06X}"),
                         14,
                         500,
@@ -2044,6 +2044,11 @@ impl App {
             c.round(Rect(x + width - 9, y + 59 + pos, 3, len), 1, DIM);
         }
     }
+    /// The part of the bottom bar that the progress drawing uses.
+    pub(super) fn progress_rect(&self, w: i32, h: i32) -> Rect {
+        let span = progress_span(w);
+        Rect(w / 2 - span / 2 - 2, h - 98 + 57, span + 4, 41)
+    }
     fn controls(&mut self, c: &mut Canvas, w: i32, h: i32) {
         let y = h - 98;
         let p = self.player.clone().unwrap_or_default();
@@ -2198,18 +2203,16 @@ impl App {
         }
         let pos = p.progress(self.updated);
         let duration = p.item.duration;
-        let span = (w * 32 / 100).min(500);
+        let span = progress_span(w);
         let start = cx - span / 2;
         let py = y + 74;
-        c.round(Rect(start, py - 2, span, 4), 2, LINE);
+        let mut played = None;
         if duration != 0 {
             let hot = self.target(Rect(start, py - 9, span, 18), Action::Seek);
             let n = (span as i64 * pos as i64 / duration as i64) as i32;
-            c.gradient(Rect(start, py - 2, n, 4), 2, tint(c, 55), GREEN);
-            if hot {
-                c.circle(start + n, py, 5, GREEN)
-            }
+            played = Some((n.clamp(0, span), hot));
         }
+        radio::progress(c, self.theme.2, (start, py, span), played, pos);
         {
             c.center(Rect(start - 54, py - 12, 50, 24), &clock(pos), 13, 400, DIM);
             c.center(

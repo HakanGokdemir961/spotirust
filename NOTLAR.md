@@ -32,11 +32,12 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 ### Şarkı sözleri
 
 - [ ] Ana oynatıcıda şarkı sözleri olsun.
-  - İstenen (Arda, 25 Aralık 2026): Ana ekranın altındaki oynatıcı çubuğuna bir tuş konsun, basınca şarkı sözleri ekranı açılsın. Sözler şarkının süresiyle senkron ilerlesin. Şimdilik yalnızca not, Arda istemeden başlama.
+  - İstenen (Arda, 25 Aralık 2026): Ana ekranın altındaki oynatıcı çubuğuna bir tuş konsun, basınca şarkı sözleri ekranı açılsın. Sözler şarkının süresiyle senkron ilerlesin.
+  - Karar (Arda, 25 Aralık 2026): Spotify kuralları ve API erişimi riski anlatıldı, Arda riski kabul edip yapılmasını istedi. Temalardan sonra yapılacak.
   - Kaynak sırası: önce LRCLIB, orada bulunamazsa veya çalışmazsa yedek olarak Genius.
   - [Tahmin] Genius sözlerinde zaman bilgisi yok, resmî API'si de söz metnini vermiyor, yalnızca şarkı bilgisi ve sayfa bağlantısı veriyor. Yedekte senkron gösterim olmaz. Sayfadan metin kazımak yerine Genius sayfasını açan bağlantı düşünülebilir. Başlamadan önce doğrula.
   - LRCLIB'de zamanlı söz yoksa düz metin senkronsuz gösterilsin, hiç yoksa "Söz bulunamadı" yazsın.
-  - Engel sürüyor: Spotify kuralları başka servisten söz eklemeyi yasaklıyor. Aşağıdaki "Ana oynatıcıda şarkı sözleri" bölümüne bak, başlamadan önce Arda'ya hatırlat.
+  - Risk: Spotify kuralları başka servisten söz eklemeyi yasaklıyor. Aşağıdaki "Ana oynatıcıda şarkı sözleri" bölümüne bak.
 
 ### Çalma listeleri
 
@@ -45,6 +46,7 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 ### Şarkı indirme
 
 - [ ] Kendi çalma listelerimizden, sanatçılardan ve benzeri yerlerden şarkı indirme seçeneği olsun. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+  - Karar (Arda, 25 Aralık 2026): Şimdilik yapılmayacak.
   - Engel: README ve sürüm notlarına göre Web API tam şarkı dosyası vermiyor. Spotify'ın çevrimdışı indirmesi yalnızca resmî uygulamada yönetiliyor.
   - [Tahmin] Spotify sesini kaydetmek veya korumasını aşmak Spotify kurallarına aykırı olur, hesapları ve API erişimini riske atar. 25 Aralık 2026'da kural sayfası açılamadı, başlamadan önce [Developer Policy](https://developer.spotify.com/policy.md) okunmalı.
   - [Kod] Bilgisayardaki dosyaları çalan ayrı bir bölüm var: `src/ui/offline.rs`, İndirilenler içindeki `Spotirust` klasörünü kullanıyor.
@@ -54,7 +56,8 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 
 - [x] Oynatıcı temalarını eşleştirme tuşu. Ayarlar'da Sistem tuşunun yanına konacak.
 - [x] Yunuslar temasında, mini oynatıcıdaki şarkı ekleme (artı) simgesi çirkin duruyor, iyileştirilsin.
-- [ ] Ana oynatıcının altındaki ilerleme çubuğu temaya göre farklı görünsün. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+- [x] Ana oynatıcının altındaki ilerleme çubuğu temaya göre farklı görünsün. (Arda, 25 Aralık 2026)
+  - 25 Aralık 2026: Yapıldı, `src/ui/radio/progress.rs`. Çizimler süre yazılarına girmez. Müzik çalarken yalnızca çubuk 100 ms'de bir yenilenir.
   - Örümcek: Çubuğun başında Örümcek Adam'ın kolu dursun, şarkı ilerledikçe bileğinden çıkan ağ uzasın.
   - Diğer temaların her birinin kendine özgü çubuğu olsun. Arda aşağıdakileri onayladı (25 Aralık 2026):
     - Yunuslar: Dalga ilerlesin, ucunda yunus yüzsün.
@@ -63,7 +66,10 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
     - Klasik: Sade kalsın, ucunda parlayan bir nokta olsun.
   - [Kod] Çubuk `src/ui/layout.rs` içinde `Action::Seek` ile çiziliyor, ana tema `self.theme.2`. Tıklayıp sarma aynen çalışmalı, süre yazıları çizimin altında kalmamalı.
   - Mini oynatıcının çubukları ayrı (`src/ui/radio.rs`). Arda ana oynatıcıyı gösterdi, mini için istenmedi.
-- [ ] Üç yeni tema: yumuşak renkli piksel tema, gotik tema ve JDM araba teması. Üçü de hem ana oynatıcıda hem mini oynatıcıda olsun. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+- [x] Üç yeni tema: yumuşak renkli piksel tema, gotik tema ve JDM araba teması. Üçü de hem ana oynatıcıda hem mini oynatıcıda olsun. (Arda, 25 Aralık 2026)
+  - 25 Aralık 2026: Yapıldı, `src/ui/radio/` altında `pixel.rs`, `gothic.rs` ve `jdm.rs`. Ortak tuşlar ve yazılar `deck.rs` içinde.
+  - Gotik'in vurgu rengi `#b3202e` yerine `#d93a48` oldu, koyu zeminde yazılar okunmuyordu.
+  - Linux'ta Wine ile çizdirilip bakıldı. Gerçek Windows'ta (Segoe simgeleri, yumuşak kenarlar, akıcılık) görülmesi gerekiyor.
   - Arda tasarımı ajana bıraktı. Adlar, renkler ve çizimler aşağıdaki öneridir, yaparken ekranda ayarlanabilir.
   - **Piksel Bahçe** (yumuşak piksel tema)
     - Renkler: arka plan koyu lavanta `#2b2640`, vurgu şeftali pembesi `#f4a6b7`, yazı krem `#fff3e4`, mini ekran nane yeşili `#a8e6cf`.
@@ -129,7 +135,7 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
   - Bildirimden çalan şarkı görülüp oynat/duraklat, önceki ve sonraki kullanılabilsin.
   - [Kod] Uygulama içindeki mini oynatıcı `mobile/lib/ekranlar.dart` `MiniOynatici`. Bildirim izni ve bildirim kodu henüz yok.
   - [Tahmin] Uygulama arka plandayken bildirimin güncel kalması için Android servisi gerekebilir. Spotify'ın kendi medya bildirimi de göründüğü için iki bildirim yan yana çıkabilir.
-  - Arda'ya sorulacak: Uygulama içindeki mini oynatıcı da kalsın mı, yoksa yalnızca bildirimde mi olsun?
+  - Karar (Arda, 25 Aralık 2026): İkisi de olsun. Uygulama içindeki mini oynatıcı kalacak.
 
 ### Pasif
 
@@ -147,6 +153,7 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 
 ## Kararlar
 
+- **Geliştirme sırası.** (Arda, 25 Aralık 2026) Arda notlardaki işlere başlanmasını istedi. Önce masaüstü temaları (yapıldı), sonra şarkı sözleri, ardından mobil işler. Jam yayını hâlâ Arda'nın "yayınla" demesini bekliyor.
 - **Jam, Spotirust üzerinden yapılacak.** (Arda, 24 Aralık 2026) Arda'ya göre Spotify'ın kendi Jam'i zaten düzgün çalışmıyor, ona dayanılmayacak.
   - Arada kendi küçük sunucumuz var: Cloudflare Workers, `jam-sunucu`. Yalnızca şarkı ve konum bilgisini iletir.
   - [Kaynak] Risk: Spotify kuralları tek kaynaktan birçok kişiye yayını yasaklıyor. Herkes kendi hesabından çalıyor ama Spotify'ın buna izin verdiğine dair resmî bir cevap bulunamadı. Arda bunu bilerek onayladı.
