@@ -11,6 +11,7 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 ### Dinleme
 
 - [ ] Jam yayınlanacak. Arda 25 Aralık 2026'da "yayınla" dedi, sunucu adresi koda varsayılan olarak eklendi (`src/ui/jam.rs` `SERVER`). Artık her derlemede Jam açık, boş `SPOTIRUST_JAM_SERVER` ile gizlenir.
+  - 25 Aralık 2026: v0.8.2 ile yayınlandı, Jam artık herkese açık. Kalan: iki gerçek hesapla denemek.
   - 25 Aralık 2026: Canlı sunucu `jam-sunucu/deneme.mjs` ile denendi, tamamı geçti. Kalan: iki gerçek hesapla denemek ve yeni sürümü çıkarmak.
   - 25 Aralık 2026: Sunucu olmadığı için Jam v0.8.0'da gizlendi (`jam::available`). Adres derlemeye eklenince düğme ve kodla katılma kendiliğinden geri gelir, sürüm notuna da o zaman yazılacak.
   - 25 Aralık 2026: Sunucu Cloudflare'de hazır: `wss://spotirust-jam.spotirust.workers.dev`. Kök adres "Spotirust Jam" cevabını verdi, oda bağlantısı canlı sunucuda denenmedi.
