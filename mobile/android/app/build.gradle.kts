@@ -50,8 +50,19 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName(if (imza.isEmpty) "debug" else "yayin")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
+}
+
+dependencies {
+    // Spotify'ın Apache 2.0 lisanslı App Remote kitaplığı Maven'da yayınlanmıyor.
+    implementation(files("libs/spotify-app-remote-release-0.8.0.aar"))
+    implementation("com.google.code.gson:gson:2.13.2")
+    implementation("androidx.core:core:1.17.0")
 }
 
 kotlin {

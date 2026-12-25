@@ -20,6 +20,14 @@
 
 - Ana oynatıcının ilerleme çubuğu temaya göre değişiyor: Klasik’te parlayan nokta, Yunuslar’da dalga ve yunus, Örümcek’te bilekten çıkan ağ, Winamp’ta bölmeli çubuk, Retrowave’de neon yolda araba, Piksel Bahçe’de çiçek açtıran kedi, Gotik’te dikenli gül, JDM’de kayan araba.
 
+### Android
+
+- Şarkı başlatınca Spotify artık ekrana gelmez, arka planda çalar. İlk kullanımda **Ayarlar → Arka planda çalma izni** ile bir kez izin ver.
+- **Jam** telefonda da var. Telefon ve bilgisayar aynı Jam'e katılabilir.
+- Bütün temalar ve temaya özel ilerleme çubukları eklendi. Arka plan, vurgu ve yazı renklerini değiştirebilir, sıfırlayabilirsin.
+- Çalan şarkı ve oynatma tuşları bildirimde görünür. Ayarlar'dan kapatılabilir.
+- Yeni sürüm çıkınca uygulama haber verir, APK'yı indirip kurulum ekranını açar. Bu sürümü elle kurman gerekir, sonrakiler uygulamadan gelir.
+
 ## v0.8.0
 
 ### Dinleme

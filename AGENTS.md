@@ -42,6 +42,10 @@ Android uygulaması (Flutter gerekir, `mobile` içinde):
 
 - `flutter analyze` ve `flutter test`
 - `flutter build apk --release --target-platform android-arm,android-arm64 --dart-define=SPOTIRUST_CLIENT_ID=<kimlik>`
+- Canlı Jam sunucusuyla: `SPOTIRUST_JAM_DENE=wss://spotirust-jam.spotirust.workers.dev flutter test --plain-name "iki telefon"`
+- Ekran görüntüleri: `SPOTIRUST_EKRAN=1 flutter test --update-goldens`, resimler `mobile/build/ekran` içinde.
+- APK her sürümde GitHub yayınına `spotirust.apk` adıyla eklenir ve `pubspec.yaml` içindeki sürüm kodu (`+` sonrası) her APK'da artar. Uygulama içi güncelleme buna dayanır.
+- `mobile/android/app/libs` içindeki App Remote kitaplığı Spotify'ın [android-sdk](https://github.com/spotify/android-sdk) deposundandır (Apache 2.0).
 - İmza anahtarı `mobile/android/spotirust.jks` ve `key.properties` repoya girmez. Kaybolursa kurulu uygulama güncellenemez.
 
 ## Kod haritası
@@ -59,7 +63,7 @@ Android uygulaması (Flutter gerekir, `mobile` içinde):
 | `src/ui/follow.rs` | Soloist'te liste bitince çalacak şarkılar |
 | `src/ui/lyrics.rs` | Şarkı sözleri ekranı (LRCLIB) |
 | `src/ui/jam.rs`, `jam-sunucu/` | Jam istemcisi ve sunucusu |
-| `mobile/` | Flutter ile Android uygulaması |
+| `mobile/` | Flutter ile Android uygulaması. Kotlin tarafı bildirimi, arka plan bağlantısını ve kurulumu yapar (`lib/yerel.dart`) |
 | `src/draw.rs`, `src/theme.rs` | Çizim katmanı ve tema |
 
 Arayüz ayrıntıları `src/ui/README.md` içindedir.

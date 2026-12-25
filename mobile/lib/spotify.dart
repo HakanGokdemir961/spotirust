@@ -142,11 +142,13 @@ class Spotify {
   static const _izinler =
       'user-library-read user-library-modify playlist-read-private '
       'playlist-read-collaborative user-read-playback-state '
-      'user-modify-playback-state user-read-recently-played';
+      'user-modify-playback-state user-read-recently-played '
+      'app-remote-control';
 
   final Kasa kasa;
   final http.Client _istemci;
   String _kimlik = '';
+  String get kimlik => _kimlik;
   String _yenileme = '';
   String _erisim = '';
   DateTime _bitis = DateTime(0);
@@ -456,7 +458,7 @@ class Spotify {
   // Komutlar
 
   /// Şarkıyı, varsa listesinin içinde, veya bütün listeyi başlatır.
-  Future<void> cal(Oge oge, {Oge? icinde, String? cihaz}) {
+  Future<void> cal(Oge oge, {Oge? icinde, String? cihaz, Duration? konum}) {
     final baglam =
         icinde != null && {Tur.album, Tur.liste}.contains(icinde.tur);
     return _istek(
@@ -472,14 +474,16 @@ class Spotify {
             }
           : {
               'uris': [oge.uri],
+              if (konum != null) 'position_ms': konum.inMilliseconds,
             },
     );
   }
 
-  Future<void> surdur({String? cihaz}) => _istek(
+  Future<void> surdur({String? cihaz, Duration? konum}) => _istek(
     'PUT',
     '/me/player/play',
     sorgu: cihaz == null ? null : {'device_id': cihaz},
+    govde: konum == null ? null : {'position_ms': konum.inMilliseconds},
   );
   Future<void> duraklat() => _istek('PUT', '/me/player/pause');
   Future<void> ileri() => _istek('POST', '/me/player/next');

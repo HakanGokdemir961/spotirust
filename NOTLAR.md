@@ -119,24 +119,32 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
   - [Kod] Mevcut arayüz Win32 ve GDI ile yazılı, mobile taşınamaz. Ekranlar ve temalar Flutter'da yeniden yazılır.
   - README'deki hesap sınırı (uygulama sahibi dışında en fazla beş hesap) mobilde de geçerli olur.
   - Kod bu repoda, `mobile` klasöründe. App Remote SDK yerine masaüstündeki gibi Web API kullanıyor.
-  - Eksikler: Jam, diğer temalar, ses düzeyi, liste düzenleme, bildirim denetimleri ve otomatik güncelleme.
-- [ ] Şarkı, Spotify uygulamasına geçmeden doğrudan mobil Spotirust'tan başlatılabilsin. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+  - Eksikler: ses düzeyi, liste düzenleme ve şarkı sözleri.
+- [x] Şarkı, Spotify uygulamasına geçmeden doğrudan mobil Spotirust'tan başlatılabilsin. (Arda, 25 Aralık 2026)
+  - 25 Aralık 2026: Yapıldı, `mobile/lib/oynatici.dart` `_cihazla` ve `Uzaktan.kt`. Etkin cihaz yoksa Spotify'ın resmî App Remote kitaplığıyla arka planda bağlanılıyor, olmazsa yalnızca Spotify'a "çal" tuşu gönderiliyor. Spotify kendiliğinden ekrana gelmiyor, yalnızca **Spotify'ı aç** düğmesine basılırsa açılıyor.
+  - [Kaynak] App Remote için Dashboard'daki uygulamaya **Android** paketi `com.spotirust.mobile` ve imzanın SHA-1 izi `47:8B:F3:93:6B:0F:87:6B:00:CA:00:C1:0D:42:44:EA:AC:24:61:2B` eklenmeli: [başlangıç](https://developer.spotify.com/documentation/android/tutorials/getting-started). Eklenmezse ikinci yola düşer. Gerçek telefonda denenmesi gerekiyor.
+  - Spotify hiç kurulu değilken çalma yapılmadı, bilinen resmî yol yok.
   - Sorun: Mobilde şarkı başlatınca Spotify uygulaması açılıyor, Spotify olmadan çalınamıyor.
   - [Kod] Mobil uygulama sesi kendisi çalmıyor, Web API ile bir Spotify cihazına komut gönderiyor (`mobile/lib/spotify.dart` `cal`). Spotify yalnızca etkin veya seçilebilir cihaz bulunamayınca açılıyor: `mobile/lib/oynatici.dart` `_cihazla`, `mobile/lib/main.dart` `spotifyUygulamasiniAc`.
   - İki ayrı hedef var: Spotify kuruluyken ekranın Spotify'a geçmemesi ve Spotify hiç kurulu değilken çalma. İkincisi için sesi telefonda çalacak resmî bir yol gerekir. Yukarıdaki Soloist ve Android SDK notlarına göre şu an bilinen yok, başlamadan önce yeniden araştır.
-- [ ] Mobil uygulamaya Jam eklenecek. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+- [x] Mobil uygulamaya Jam eklenecek. (Arda, 25 Aralık 2026)
+  - 25 Aralık 2026: Yapıldı, `mobile/lib/jam.dart`. Canlı sunucuda iki oynatıcıyla denendi (`SPOTIRUST_JAM_DENE`).
   - [Kod] Masaüstündeki Jam istemcisi `src/ui/jam.rs`, sunucusu `jam-sunucu/`. Mobil istemci aynı sunucuyu ve mesajları kullanmalı ki telefon ve bilgisayar aynı Jam'e katılabilsin.
   - Sunucu hazır, adresi "Dinleme" başlığında. Adres mobil derlemeye de verilmeli, verilmezse Jam masaüstündeki gibi gizli kalmalı.
-- [ ] Masaüstündeki temaların hepsi mobile aktarılsın. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+- [x] Masaüstündeki temaların hepsi mobile aktarılsın. (Arda, 25 Aralık 2026)
+  - 25 Aralık 2026: Yapıldı, üç yeni tema ve temaya özel ilerleme çubukları dahil: `manzaralar.dart`, `ilerleme.dart`, `pikseller.dart`.
   - Mobilde Klasik ve Retrowave var. Eksikler: Yunuslar, Örümcek ve Winamp.
   - [Kod] Masaüstü çizimleri `src/ui/radio.rs`, `src/ui/layout.rs` ve `src/theme.rs` içinde. GDI kodu taşınamaz, temalar Flutter'da yeniden çizilir. Mobil tema seçimi `mobile/lib/ekranlar.dart` içinde.
-- [ ] Mobilde tema ayarları olsun. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+- [x] Mobilde tema ayarları olsun. (Arda, 25 Aralık 2026)
+  - 25 Aralık 2026: Yapıldı, `tema.dart` ve `tema_parcalari.dart`.
   - Masaüstündeki gibi tema seçimi, renk seçenekleri ve renkleri sıfırlama. Yukarıdaki tema aktarma işiyle birlikte yapılması uygun.
-- [ ] Mobilde otomatik güncelleme olsun. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+- [x] Mobilde otomatik güncelleme olsun. (Arda, 25 Aralık 2026)
+  - 25 Aralık 2026: Yapıldı, `guncelleme.dart` ve `Kurulum.kt`. Yayında `spotirust.apk` adıyla farklı bir dosya varsa haber verir. Aynı APK birkaç sürümde kalabildiği için dosya özetine de bakılıyor. v0.8.0'da bu özellik olmadığı için ilk geçiş elle kurulmalı.
   - Yeni sürüm çıkınca uygulama haber versin, APK'yı indirip kurulumu başlatsın. Ayarlar'da masaüstündeki gibi açma/kapama olsun.
   - [Tahmin] Android, mağaza dışından kurulan uygulamada "bilinmeyen uygulama yükleme" izni ve genellikle kurulum onayı ister. Masaüstündeki gibi tamamen sessiz olmayabilir.
   - Her APK aynı imza anahtarıyla imzalanmalı ve sürüm kodu artmalı, yoksa güncelleme kurulmaz (`AGENTS.md`, "Android uygulaması").
-- [ ] Mobildeki mini oynatıcı bildirimlerde olsun. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+- [x] Mobildeki mini oynatıcı bildirimlerde olsun. (Arda, 25 Aralık 2026)
+  - 25 Aralık 2026: Yapıldı, `OynaticiServisi.kt`. Uygulama son kullanılanlardan atılınca veya on dakika duraklayınca bildirim kapanır.
   - Bildirimden çalan şarkı görülüp oynat/duraklat, önceki ve sonraki kullanılabilsin.
   - [Kod] Uygulama içindeki mini oynatıcı `mobile/lib/ekranlar.dart` `MiniOynatici`. Bildirim izni ve bildirim kodu henüz yok.
   - [Tahmin] Uygulama arka plandayken bildirimin güncel kalması için Android servisi gerekebilir. Spotify'ın kendi medya bildirimi de göründüğü için iki bildirim yan yana çıkabilir.

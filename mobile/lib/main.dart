@@ -50,7 +50,7 @@ class Uygulama extends StatefulWidget {
 class _UygulamaState extends State<Uygulama> {
   final _mesaj = GlobalKey<ScaffoldMessengerState>();
   late final AppLifecycleListener _yasam;
-  late final StreamSubscription<String> _abone;
+  late final StreamSubscription<Mesaj> _abone;
 
   @override
   void initState() {
@@ -63,7 +63,14 @@ class _UygulamaState extends State<Uygulama> {
       _mesaj.currentState
         ?..hideCurrentSnackBar()
         ..showSnackBar(
-          SnackBar(content: Text(m), behavior: SnackBarBehavior.floating),
+          SnackBar(
+            content: Text(m.metin),
+            behavior: SnackBarBehavior.floating,
+            persist: false,
+            action: m.eylem == null
+                ? null
+                : SnackBarAction(label: m.ad!, onPressed: m.eylem!),
+          ),
         );
     });
   }
@@ -76,22 +83,21 @@ class _UygulamaState extends State<Uygulama> {
   }
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'Spotirust',
-    debugShowCheckedModeBanner: false,
-    scaffoldMessengerKey: _mesaj,
-    theme: temaOlustur(),
-    home: ListenableBuilder(
-      listenable: widget.oynatici,
-      builder: (context, _) {
-        final o = widget.oynatici;
-        if (!o.hazir) {
-          return const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
-          );
-        }
-        return o.bagli ? AnaEkran(o) : GirisEkrani(o);
-      },
-    ),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.oynatici,
+    builder: (context, _) {
+      final o = widget.oynatici;
+      return MaterialApp(
+        title: 'Spotirust',
+        debugShowCheckedModeBanner: false,
+        scaffoldMessengerKey: _mesaj,
+        theme: o.tema.veri,
+        home: !o.hazir
+            ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+            : o.bagli
+            ? AnaEkran(o)
+            : GirisEkrani(o),
+      );
+    },
   );
 }

@@ -2,14 +2,20 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart' show Slider, TextField;
+import 'package:spotirust_mobile/guncelleme.dart';
+import 'package:spotirust_mobile/jam.dart';
 import 'package:spotirust_mobile/main.dart';
 import 'package:spotirust_mobile/oynatici.dart';
 import 'package:spotirust_mobile/spotify.dart';
+import 'package:spotirust_mobile/tema.dart';
+import 'package:spotirust_mobile/yerel.dart';
 
 class Bellek implements Kasa {
   Bellek([Map<String, String>? ilk]) : veri = {...?ilk};
@@ -21,8 +27,52 @@ class Bellek implements Kasa {
       d == null ? veri.remove(ad) : veri[ad] = d;
 }
 
+/// Android tarafının yerine geçer.
+class SahteYerel extends Yerel {
+  final cagrilar = <String>[];
+  Baglanti baglanti = Baglanti.bagli;
+  bool uzaktanCalar = false;
+  void Function()? uyaninca;
+  (String, String) kuruluSurum = ('0.8.2', 'x');
+  @override
+  Future<Baglanti> baglan(String kimlik, {bool sor = false}) async {
+    cagrilar.add(sor ? 'sor' : 'baglan');
+    if (baglanti == Baglanti.bagli) uyaninca?.call();
+    return baglanti;
+  }
+
+  @override
+  Future<bool> uyandir() async {
+    cagrilar.add('uyandir');
+    uyaninca?.call();
+    return true;
+  }
+
+  @override
+  Future<bool> cal(String uri) async {
+    cagrilar.add('cal $uri');
+    return uzaktanCalar;
+  }
+
+  @override
+  Future<void> bildir(Calan c) async =>
+      cagrilar.add('bildir ${c.sarki.ad} ${c.caliyor}');
+  @override
+  Future<void> bildirimiKapat() async => cagrilar.add('kapat');
+  @override
+  Future<(String, String)> surum() async => kuruluSurum;
+  @override
+  Future<String?> klasor() async => null;
+  @override
+  Future<String> kur(String dosya) async {
+    cagrilar.add('kur ${File(dosya).lengthSync()}');
+    return 'acildi';
+  }
+}
+
 final kimlik = 'a' * 32;
-Bellek oturum() => Bellek({'kimlik': kimlik, 'yenileme': 'eski'});
+Bellek oturum() =>
+    Bellek({'kimlik': kimlik, 'yenileme': 'eski', 'guncelleme': 'kapali'});
 
 Map<String, Object?> sarki(String id, String ad, String sanatci) => {
   'type': 'track',
@@ -42,6 +92,7 @@ class Sahte {
   final istekler = <String>[];
   final govdeler = <String>[];
   bool cihazEtkin = true;
+  String calan = 's1';
   List<Object> cihazlar = [
     {'id': 'pc', 'name': 'Bilgisayar', 'type': 'Computer', 'is_active': false},
     {'id': 'tel', 'name': 'Telefon', 'type': 'Smartphone', 'is_active': false},
@@ -67,7 +118,11 @@ class Sahte {
           'shuffle_state': true,
           'repeat_state': 'context',
           'device': {'name': 'Telefon'},
-          'item': sarki('s1', 'Kıyıda Bir Gece', 'Ada Deniz'),
+          'item': sarki(
+            calan,
+            calan == 's1' ? 'Kıyıda Bir Gece' : 'Başka',
+            'Ada Deniz',
+          ),
         });
       case 'GET /v1/me/player/devices':
         return json({'devices': cihazlar});
@@ -213,16 +268,32 @@ void main() {
     expect(n, 1);
   });
 
-  test('etkin cihaz yoksa telefon seçilir, hiç yoksa Spotify açılır', () async {
-    final s = Sahte()..cihazEtkin = false;
+  const oge = Oge(tur: Tur.sarki, id: 's1', ad: 'Kıyı');
+  const liste = Oge(tur: Tur.liste, id: 'l1', ad: 'Liste');
+  const pc = {'id': 'pc', 'name': 'PC', 'type': 'Computer', 'is_active': false};
+  const tel = {
+    'id': 'tel',
+    'name': 'Telefon',
+    'type': 'Smartphone',
+    'is_active': false,
+  };
+  (Oynatici, SahteYerel, int Function()) kur(Sahte s) {
     var acildi = 0;
+    final y = SahteYerel();
     final o = Oynatici(
       Spotify(oturum(), istemci: s.istemci),
       spotifyAc: () async => ++acildi > 0,
+      yerel: y,
+      cihazBekle: Duration.zero,
     );
+    addTearDown(o.dispose);
+    return (o, y, () => acildi);
+  }
+
+  test('açık Spotify varsa telefon seçilir', () async {
+    final s = Sahte()..cihazEtkin = false;
+    final (o, y, _) = kur(s);
     await o.basla();
-    const oge = Oge(tur: Tur.sarki, id: 's1', ad: 'Kıyı');
-    const liste = Oge(tur: Tur.liste, id: 'l1', ad: 'Liste');
     expect(await o.cal(oge, icinde: liste), isTrue);
     final i = s.istekler.lastIndexWhere((i) => i.startsWith('PUT'));
     expect(s.istekler[i], endsWith('/play?device_id=tel'));
@@ -230,10 +301,196 @@ void main() {
       'context_uri': 'spotify:playlist:l1',
       'offset': {'uri': 'spotify:track:s1'},
     });
+    expect(y.cagrilar, isNot(contains('baglan')));
+  });
+
+  test('kapalı Spotify ekrana getirilmeden arka planda başlar', () async {
+    final s = Sahte()
+      ..cihazEtkin = false
+      ..cihazlar = [pc];
+    final (o, y, acildi) = kur(s);
+    await o.basla();
+    y.uyaninca = () => s.cihazlar = [pc, tel];
+    expect(await o.cal(oge), isTrue);
+    expect(s.istekler.last, contains('device_id=tel'));
+
+    // İzin yoksa yalnızca Spotify'a giden çal tuşu denenir.
     s.cihazlar = [];
+    y
+      ..baglanti = Baglanti.izin
+      ..cagrilar.clear();
+    expect(await o.cal(oge), isTrue);
+    expect(y.cagrilar.take(2), ['baglan', 'uyandir']);
+
+    // Cihaz görünmezse şarkı doğrudan bağlantıdan çalar.
+    s.cihazlar = [];
+    y
+      ..uyaninca = null
+      ..baglanti = Baglanti.bagli
+      ..uzaktanCalar = true;
+    expect(await o.cal(oge), isTrue);
+    expect(y.cagrilar, contains('cal spotify:track:s1'));
+
+    // Hiçbiri olmazsa Spotify kendiliğinden açılmaz, düğme gösterilir.
+    y
+      ..uzaktanCalar = false
+      ..baglanti = Baglanti.izin;
+    final mesaj = o.mesajlar.first;
     expect(await o.cal(oge), isFalse);
-    expect(acildi, 1);
-    o.dispose();
+    expect(acildi(), 0);
+    (await mesaj).eylem!();
+    expect(acildi(), 1);
+  });
+
+  test('bildirim yalnızca değişince yenilenir ve kapatılabilir', () async {
+    final s = Sahte();
+    final (o, y, _) = kur(s);
+    await o.basla();
+    await o.yenile();
+    await pumpEventQueue();
+    await o.yenile();
+    expect(y.cagrilar, ['bildir Kıyıda Bir Gece true']);
+    o.gorunurluk(false);
+    y.komut!('duraklat', Duration.zero);
+    await pumpEventQueue();
+    expect(s.istekler, contains('PUT /v1/me/player/pause'));
+    expect(y.cagrilar.last, 'bildir Kıyıda Bir Gece false');
+    o.bildirimSec(false);
+    expect(y.cagrilar.last, 'kapat');
+  });
+
+  Map<String, Object?> yayin(String ad, List<int> apk, {String? ozet}) => {
+    'tag_name': ad,
+    'draft': false,
+    'prerelease': false,
+    'assets': [
+      {
+        'browser_download_url':
+            'https://github.com/HakanGokdemir961/spotirust/releases/download/'
+            '$ad/spotirust.apk',
+        'digest': 'sha256:${ozet ?? sha256.convert(apk)}',
+        'size': apk.length,
+      },
+    ],
+  };
+
+  test('güncelleme yalnızca yeni ve farklı APK için çıkar', () {
+    final apk = [1, 2, 3];
+    final ozet = '${sha256.convert(apk)}';
+    expect(yeniSurum(yayin('v0.9.0', apk), '0.8.2', 'x')?.ad, 'v0.9.0');
+    expect(yeniSurum(yayin('v0.8.2', apk), '0.8.2', 'x')?.ad, 'v0.8.2');
+    expect(yeniSurum(yayin('v0.9.0', apk), '0.8.2', ozet), isNull);
+    expect(yeniSurum(yayin('v0.8.1', apk), '0.8.2', 'x'), isNull);
+    expect(yeniSurum(yayin('v0.7.9', apk), '0.8.2', 'x'), isNull);
+    expect(yeniSurum(yayin('v1.0.0', apk), '0.8.2', 'x')?.ad, 'v1.0.0');
+    expect(yeniSurum(yayin('v0.9.0', apk, ozet: 'kısa'), '0.8.2', 'x'), isNull);
+    expect(
+      yeniSurum({'tag_name': 'v0.9.0', 'assets': []}, '0.8.2', 'x'),
+      isNull,
+    );
+    expect(yeniSurum(null, '0.8.2', 'x'), isNull);
+  });
+
+  test('bozuk APK kurulmaz, sağlam olan kurulum ekranına gider', () async {
+    final apk = List.generate(5000, (i) => i % 251);
+    var gelen = [...apk]..[7] = 0;
+    final y = SahteYerel();
+    final g = Guncelleme(
+      y,
+      Bellek(),
+      istemci: MockClient(
+        (r) async => r.url.host == 'api.github.com'
+            ? json(yayin('v0.9.0', apk))
+            : http.Response.bytes(gelen, 200),
+      ),
+    );
+    await g.basla();
+    expect(g.yeni?.ad, 'v0.9.0');
+    await g.guncelle();
+    expect(y.cagrilar, isEmpty);
+    expect(g.durum, contains('doğrulanamadı'));
+    gelen = apk;
+    await g.guncelle();
+    expect(y.cagrilar, ['kur 5000']);
+    g.dispose();
+  });
+
+  test('jam düzeltmesi masaüstüyle aynı kurallara uyar', () {
+    Paylasilan s({int konum = 60, bool caliyor = true, String id = 's1'}) =>
+        Paylasilan(
+          'spotify:track:$id',
+          '',
+          '',
+          Duration(seconds: konum),
+          caliyor,
+        );
+    Calan c({int konum = 60, bool caliyor = true}) => Calan(
+      sarki: const Oge(
+        tur: Tur.sarki,
+        id: 's1',
+        ad: 'Kıyı',
+        sure: Duration(seconds: 200),
+      ),
+      caliyor: caliyor,
+      konum: Duration(seconds: konum),
+      an: DateTime.now(),
+    );
+    expect(duzeltme(s(), c()), isNull);
+    expect(duzeltme(s(), c(konum: 50)), Duzelt.konum);
+    expect(duzeltme(s(), c(caliyor: false)), Duzelt.surdur);
+    expect(duzeltme(s(caliyor: false), c()), Duzelt.duraklat);
+    expect(duzeltme(s(id: 'x'), c()), Duzelt.cal);
+    expect(duzeltme(s(id: 'x', caliyor: false), c()), isNull);
+    expect(duzeltme(s(konum: 199), c()), isNull);
+    expect(kodOku(' jam-abcd-efgh-jkmn '), 'ABCDEFGHJKMN');
+    expect(kodOku('ABCDEFGHJKMN'), 'ABCDEFGHJKMN');
+    expect(kodOku('JAM-ABCD-EFGH-JKL0'), isNull);
+    expect(kodGoster('ABCDEFGHJKMN'), 'JAM-ABCD-EFGH-JKMN');
+  });
+
+  // Yayındaki sunucuyla: SPOTIRUST_JAM_DENE=wss://… flutter test
+  final canli = Platform.environment['SPOTIRUST_JAM_DENE'];
+  test('iki telefon jam sunucusunda buluşur', () async {
+    HttpOverrides.global = null;
+    final (ev, konuk) = (Sahte(), Sahte());
+    konuk.calan = 'baska';
+    final (o1, _, _) = kur(ev);
+    final (o2, _, _) = kur(konuk);
+    for (final o in [o1, o2]) {
+      await o.basla();
+      await o.yenile();
+    }
+    final j1 = Jam(o1, sunucu: canli!), j2 = Jam(o2, sunucu: canli);
+    j1.baslat();
+    await Future<void>.delayed(const Duration(seconds: 3));
+    expect(j2.katil(kodGoster(j1.kod!)), isTrue);
+    await Future<void>.delayed(const Duration(seconds: 3));
+    expect(j1.baslik, 'Jam · 2 kişi');
+    final i = konuk.istekler.lastIndexWhere((i) => i.endsWith('player/play'));
+    final govde = jsonDecode(konuk.govdeler[i]) as Map;
+    expect(govde['uris'], ['spotify:track:s1']);
+    expect(govde['position_ms'], greaterThan(64000));
+    j2.oner(oge);
+    await Future<void>.delayed(const Duration(seconds: 2));
+    expect(
+      ev.istekler,
+      contains('POST /v1/me/player/queue?uri=spotify%3Atrack%3As1'),
+    );
+    j1.ayril();
+    await Future<void>.delayed(const Duration(seconds: 2));
+    expect(j2.acik, isFalse);
+  }, skip: canli == null ? 'SPOTIRUST_JAM_DENE gerekir' : false);
+
+  test('tema ve renkler saklanır', () {
+    for (final g in Gorunum.values) {
+      expect(Tema.oku(g.name, null).gorunum, g);
+    }
+    final t = const Tema(Gorunum.gotik).boya(1, 0x00ff10);
+    final o = Tema.oku(t.gorunum.name, t.renkMetni);
+    expect((o.gorunum, o.vurgu, o.zemin), (Gorunum.gotik, 0x00ff10, 0x120e16));
+    expect(o.sec(Gorunum.jdm).vurgu, 0x00ff10);
+    expect(o.sifirla.vurgu, Gorunum.gotik.vurgu);
+    expect(Tema.oku('yok', 'zzz - 12').gorunum, Gorunum.klasik);
   });
 
   test('beklenmeyen yanıtlar çökertmez', () {
@@ -262,8 +519,9 @@ void main() {
     addTearDown(t.view.reset);
     final s = Sahte();
     final cikmis = Oynatici(
-      Spotify(Bellek(), istemci: s.istemci),
+      Spotify(Bellek({'guncelleme': 'kapali'}), istemci: s.istemci),
       spotifyAc: () async => true,
+      yerel: SahteYerel(),
     );
     await cikmis.basla();
     await t.pumpWidget(Uygulama(key: const ValueKey(1), oynatici: cikmis));
@@ -283,6 +541,7 @@ void main() {
     final o = Oynatici(
       Spotify(oturum(), istemci: s.istemci),
       spotifyAc: () async => true,
+      yerel: SahteYerel(),
     );
     await o.basla();
     await t.pumpWidget(Uygulama(key: const ValueKey(2), oynatici: o));
@@ -303,9 +562,28 @@ void main() {
     await t.pump(const Duration(milliseconds: 500));
     expect(find.text('Sıradaki şarkılar'), findsOneWidget);
     await cek('3-klasik');
-    o.gorunumSec(Gorunum.retrowave);
-    await t.pump(const Duration(milliseconds: 300));
-    await cek('4-retrowave');
+    for (final g in Gorunum.values.skip(1)) {
+      o.temaSec(Tema(g));
+      await t.pump(const Duration(milliseconds: 300));
+      await t.pump(const Duration(milliseconds: 300));
+      await cek('4-${g.name}');
+    }
+    // Çizilen çubuğun ortasına dokununca şarkı ortaya sarılır.
+    final cubuk = t.getRect(find.byType(Slider));
+    await t.tapAt(cubuk.center);
+    await t.pump();
+    final konum = Uri.parse(
+      s.istekler.lastWhere((i) => i.contains('/seek')).split(' ').last,
+    ).queryParameters['position_ms'];
+    expect(int.parse(konum!), closeTo(100500, 1500));
+    await t.tap(find.byTooltip('Jam'));
+    await t.pump(const Duration(milliseconds: 100));
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.text('Jam başlat'), findsOneWidget);
+    await cek('6-jam');
+    await t.tapAt(const Offset(200, 60));
+    await t.pump(const Duration(milliseconds: 100));
+    await t.pump(const Duration(milliseconds: 500));
     await t.tap(find.byTooltip('Kapat'));
     await t.pump(const Duration(milliseconds: 100));
     await t.pump(const Duration(milliseconds: 500));
@@ -316,6 +594,21 @@ void main() {
     await t.pump(const Duration(milliseconds: 500));
     expect(find.text('Karışık çal'), findsOneWidget);
     await cek('5-liste');
+    await t.tap(find.text('Ayarlar'));
+    await t.pump(const Duration(milliseconds: 500));
+    await cek('7-ayarlar');
+    await t.drag(find.text('Tema'), const Offset(0, -700));
+    await t.pump(const Duration(milliseconds: 500));
+    await cek('8-renkler');
+    await t.tap(find.text('Vurgu'));
+    await t.pump(const Duration(milliseconds: 100));
+    await t.pump(const Duration(milliseconds: 500));
+    await t.enterText(find.byType(TextField).last, '33CC99');
+    await t.pump();
+    await cek('9-renk');
+    await t.tap(find.text('Kullan'));
+    await t.pump(const Duration(milliseconds: 500));
+    expect(o.tema.vurgu, 0x33cc99);
     await t.pumpWidget(const SizedBox());
     o.dispose();
     cikmis.dispose();

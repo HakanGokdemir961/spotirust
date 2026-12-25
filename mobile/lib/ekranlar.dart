@@ -1,40 +1,20 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'jam_sayfasi.dart';
+import 'manzaralar.dart';
 import 'oynatici.dart';
 import 'retrowave.dart';
 import 'spotify.dart';
+import 'tema.dart';
+import 'tema_parcalari.dart';
 
 /// Derlemeye eklenen, herkese açık uygulama kimliği.
 const hazirKimlik = String.fromEnvironment('SPOTIRUST_CLIENT_ID');
-
-const yesil = Color(0xffb9f56a);
-const zemin = Color(0xff0f1114);
-const panel = Color(0xff1a1d22);
-const soluk = Color(0xff9aa2ad);
-
-ThemeData temaOlustur() {
-  final renkler = ColorScheme.fromSeed(
-    seedColor: yesil,
-    brightness: Brightness.dark,
-  ).copyWith(primary: yesil, onPrimary: Colors.black, surface: zemin);
-  return ThemeData(
-    colorScheme: renkler,
-    scaffoldBackgroundColor: zemin,
-    navigationBarTheme: const NavigationBarThemeData(backgroundColor: panel),
-    appBarTheme: const AppBarTheme(
-      backgroundColor: zemin,
-      surfaceTintColor: Colors.transparent,
-    ),
-    bottomSheetTheme: const BottomSheetThemeData(backgroundColor: panel),
-  );
-}
-
-String sureYaz(Duration d) =>
-    '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
 
 class Kapak extends StatelessWidget {
   const Kapak(this.oge, {super.key, this.boy = 52, this.kose = 8});
@@ -45,7 +25,7 @@ class Kapak extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bos = ColoredBox(
-      color: const Color(0xff2a2f36),
+      color: context.r.yuksek,
       child: Icon(
         switch (oge.tur) {
           Tur.sarki => Icons.music_note,
@@ -53,7 +33,7 @@ class Kapak extends StatelessWidget {
           Tur.album => Icons.album,
           Tur.liste => Icons.queue_music,
         },
-        color: soluk,
+        color: context.r.soluk,
         size: boy * .45,
       ),
     );
@@ -111,7 +91,7 @@ class _GirisEkraniState extends State<GirisEkrani> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Icon(Icons.graphic_eq, size: 72, color: yesil),
+                Icon(Icons.graphic_eq, size: 72, color: context.r.vurgu),
                 const SizedBox(height: 16),
                 const Text(
                   'Spotirust',
@@ -125,7 +105,7 @@ class _GirisEkraniState extends State<GirisEkrani> {
                       : 'Müziği telefonundaki Spotify uygulaması çalar. '
                             'Spotirust onu yönetir. Premium gerekir.',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: soluk, height: 1.4),
+                  style: TextStyle(color: context.r.soluk, height: 1.4),
                 ),
                 const SizedBox(height: 28),
                 if (_ayar) ...[
@@ -215,6 +195,7 @@ class _AnaEkranState extends State<AnaEkran> {
         bottomNavigationBar: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            _YeniSurum(o),
             MiniOynatici(o),
             NavigationBar(
               height: 64,
@@ -225,7 +206,7 @@ class _AnaEkranState extends State<AnaEkran> {
                 }
                 setState(() => _sekme = i);
               },
-              destinations: const [
+              destinations: [
                 NavigationDestination(
                   icon: Icon(Icons.home_outlined),
                   selectedIcon: Icon(Icons.home),
@@ -238,8 +219,11 @@ class _AnaEkranState extends State<AnaEkran> {
                   label: 'Kitaplık',
                 ),
                 NavigationDestination(
-                  icon: Icon(Icons.settings_outlined),
-                  selectedIcon: Icon(Icons.settings),
+                  icon: Badge(
+                    isLabelVisible: o.guncelleme.yeni != null,
+                    child: const Icon(Icons.settings_outlined),
+                  ),
+                  selectedIcon: const Icon(Icons.settings),
                   label: 'Ayarlar',
                 ),
               ],
@@ -249,6 +233,43 @@ class _AnaEkranState extends State<AnaEkran> {
       ),
     );
   }
+}
+
+/// Yeni sürüm çıkınca mini oynatıcının üstünde görünür.
+class _YeniSurum extends StatelessWidget {
+  const _YeniSurum(this.o);
+  final Oynatici o;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: o.guncelleme,
+    builder: (context, _) {
+      final g = o.guncelleme;
+      final yeni = g.yeni;
+      if (yeni == null || !g.acik) return const SizedBox.shrink();
+      return Material(
+        color: Theme.of(context).colorScheme.secondaryContainer,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  g.ilerleme == null
+                      ? 'Spotirust ${yeni.ad} çıktı'
+                      : 'İndiriliyor… %${(g.ilerleme! * 100).round()}',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              TextButton(
+                onPressed: g.ilerleme == null ? g.guncelle : null,
+                child: const Text('Güncelle'),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class MiniOynatici extends StatelessWidget {
@@ -262,7 +283,7 @@ class MiniOynatici extends StatelessWidget {
       final c = o.calan;
       if (c == null) return const SizedBox.shrink();
       return Material(
-        color: const Color(0xff23272e),
+        color: context.r.yuksek,
         child: InkWell(
           onTap: () => Navigator.of(context, rootNavigator: true).push(
             MaterialPageRoute<void>(
@@ -315,7 +336,7 @@ class _Basliklar extends StatelessWidget {
           oge.alt,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: soluk, fontSize: 13),
+          style: TextStyle(color: context.r.soluk, fontSize: 13),
         ),
     ],
   );
@@ -357,7 +378,7 @@ class OgeSatiri extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontWeight: FontWeight.w600,
-              color: caliyor ? yesil : null,
+              color: caliyor ? context.r.vurgu : null,
             ),
           ),
           subtitle: oge.alt.isEmpty
@@ -366,15 +387,15 @@ class OgeSatiri extends StatelessWidget {
                   oge.alt,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: soluk),
+                  style: TextStyle(color: context.r.soluk),
                 ),
           trailing: oge.tur == Tur.sarki
               ? IconButton(
                   tooltip: 'Sıraya ekle',
-                  icon: const Icon(Icons.playlist_add, color: soluk),
+                  icon: Icon(Icons.playlist_add, color: context.r.soluk),
                   onPressed: oge.calinir ? () => o.sirayaEkle(oge) : null,
                 )
-              : const Icon(Icons.chevron_right, color: soluk),
+              : Icon(Icons.chevron_right, color: context.r.soluk),
           onTap: () => ogeAc(context, o, oge, icinde: icinde),
         ),
       );
@@ -480,9 +501,9 @@ class _SayfaliListeState extends State<SayfaliListe> {
                           ],
                         )
                       : _ogeler.isEmpty
-                      ? const Text(
+                      ? Text(
                           'Gösterilecek sonuç yok.',
-                          style: TextStyle(color: soluk),
+                          style: TextStyle(color: context.r.soluk),
                         )
                       : const SizedBox.shrink(),
                 ),
@@ -648,7 +669,7 @@ class _AramaSayfasiState extends State<AramaSayfasi> {
           hintText: 'Şarkı, sanatçı, albüm veya liste',
           prefixIcon: const Icon(Icons.search),
           filled: true,
-          fillColor: panel,
+          fillColor: context.r.panel,
           isDense: true,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(24),
@@ -683,10 +704,10 @@ class _AramaSayfasiState extends State<AramaSayfasi> {
         ),
         Expanded(
           child: _metin.isEmpty
-              ? const Center(
+              ? Center(
                   child: Text(
                     'Bugün ne dinlemek istersin?',
-                    style: TextStyle(color: soluk),
+                    style: TextStyle(color: context.r.soluk),
                   ),
                 )
               : SayfaliListe(
@@ -720,16 +741,16 @@ class KitaplikSayfasi extends StatelessWidget {
             width: 48,
             height: 48,
             decoration: BoxDecoration(
-              color: yesil,
+              color: context.r.vurgu,
               borderRadius: BorderRadius.circular(8),
             ),
-            child: const Icon(Icons.favorite, color: Colors.black),
+            child: Icon(Icons.favorite, color: context.r.vurguUstu),
           ),
           title: const Text(
             'Beğenilenler',
             style: TextStyle(fontWeight: FontWeight.w600),
           ),
-          trailing: const Icon(Icons.chevron_right, color: soluk),
+          trailing: Icon(Icons.chevron_right, color: context.r.soluk),
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute<void>(
               builder: (_) => Scaffold(
@@ -772,7 +793,7 @@ class IcerikSayfasi extends StatelessWidget {
                 ),
               ),
               if (oge.alt.isNotEmpty)
-                Text(oge.alt, style: const TextStyle(color: soluk)),
+                Text(oge.alt, style: TextStyle(color: context.r.soluk)),
               const SizedBox(height: 14),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -814,21 +835,37 @@ class AyarSayfasi extends StatelessWidget {
       listenable: o,
       builder: (context, _) => ListView(
         children: [
-          const _Bolum('Oynatıcı teması'),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: SegmentedButton<Gorunum>(
-              segments: const [
-                ButtonSegment(value: Gorunum.klasik, label: Text('Klasik')),
-                ButtonSegment(
-                  value: Gorunum.retrowave,
-                  label: Text('Retrowave'),
-                ),
-              ],
-              selected: {o.gorunum},
-              onSelectionChanged: (s) => o.gorunumSec(s.first),
+          _GuncellemeKarti(o),
+          const _Bolum('Tema'),
+          TemaSecici(o),
+          const _Bolum('Renkler'),
+          RenkAyarlari(o),
+          const _Bolum('Oynatma'),
+          ListTile(
+            leading: const Icon(Icons.headphones),
+            title: const Text('Arka planda çalma izni'),
+            subtitle: const Text(
+              'Spotify bir kez izin ister. Sonra şarkılar Spotify’a geçmeden '
+              'çalar.',
             ),
+            onTap: o.arkaPlanIzni,
           ),
+          SwitchListTile(
+            secondary: const Icon(Icons.notifications_outlined),
+            title: const Text('Bildirimde oynatıcı'),
+            subtitle: const Text('Çalan şarkı, önceki, çal ve sonraki tuşları'),
+            value: o.bildirimAcik,
+            onChanged: o.bildirimSec,
+          ),
+          if (o.jam.mumkun)
+            ListTile(
+              leading: const Icon(Icons.group_outlined),
+              title: const Text('Jam'),
+              subtitle: Text(
+                o.jam.acik ? o.jam.baslik : 'Arkadaşlarınla aynı anda dinle',
+              ),
+              onTap: () => jamAc(context, o),
+            ),
           const _Bolum('Hesap'),
           ListTile(
             leading: const Icon(Icons.logout),
@@ -836,17 +873,60 @@ class AyarSayfasi extends StatelessWidget {
             subtitle: const Text('Oturum bu telefondan silinir.'),
             onTap: o.cikis,
           ),
-          const Padding(
+          Padding(
             padding: EdgeInsets.all(16),
             child: Text(
               'Müziği Spotify uygulaması çalar. Spotirust Spotify’a bağlı veya '
               'Spotify tarafından onaylanmış bir uygulama değildir.',
-              style: TextStyle(color: soluk, fontSize: 13),
+              style: TextStyle(color: context.r.soluk, fontSize: 13),
             ),
           ),
         ],
       ),
     ),
+  );
+}
+
+class _GuncellemeKarti extends StatelessWidget {
+  const _GuncellemeKarti(this.o);
+  final Oynatici o;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: o.guncelleme,
+    builder: (context, _) {
+      final g = o.guncelleme;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _Bolum('Uygulama'),
+          ListTile(
+            leading: const Icon(Icons.system_update),
+            title: Text(
+              g.kurulu.isEmpty ? 'Spotirust' : 'Spotirust ${g.kurulu}',
+            ),
+            subtitle: g.durum.isEmpty ? null : Text(g.durum),
+            trailing: g.yeni == null
+                ? TextButton(onPressed: g.bak, child: const Text('Kontrol et'))
+                : FilledButton(
+                    onPressed: g.ilerleme == null ? g.guncelle : null,
+                    child: const Text('Güncelle'),
+                  ),
+          ),
+          if (g.ilerleme != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: LinearProgressIndicator(value: g.ilerleme),
+            ),
+          SwitchListTile(
+            secondary: const Icon(Icons.autorenew),
+            title: const Text('Otomatik güncelleme'),
+            subtitle: const Text('Yeni sürüm çıkınca haber verir'),
+            value: g.acik,
+            onChanged: g.ayarla,
+          ),
+        ],
+      );
+    },
   );
 }
 
@@ -859,11 +939,12 @@ class OynaticiEkrani extends StatelessWidget {
     listenable: o,
     builder: (context, _) {
       final c = o.calan;
-      final retro = o.gorunum == Gorunum.retrowave;
+      final jam = o.jam;
       return Scaffold(
         extendBodyBehindAppBar: true,
         appBar: AppBar(
           backgroundColor: Colors.transparent,
+          foregroundColor: Colors.white,
           leading: IconButton(
             tooltip: 'Kapat',
             icon: const Icon(Icons.keyboard_arrow_down, size: 32),
@@ -871,10 +952,16 @@ class OynaticiEkrani extends StatelessWidget {
           ),
           centerTitle: true,
           title: Text(
-            c?.cihaz ?? '',
+            jam.acik ? jam.baslik : c?.cihaz ?? '',
             style: const TextStyle(fontSize: 14, color: Colors.white70),
           ),
           actions: [
+            if (jam.mumkun)
+              IconButton(
+                tooltip: 'Jam',
+                icon: Icon(jam.acik ? Icons.group : Icons.group_outlined),
+                onPressed: () => jamAc(context, o),
+              ),
             IconButton(
               tooltip: 'Cihazlar',
               icon: const Icon(Icons.devices),
@@ -882,147 +969,186 @@ class OynaticiEkrani extends StatelessWidget {
             ),
           ],
         ),
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (retro)
-              Retrowave(akiyor: c?.caliyor ?? false)
-            else
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0xff2c3a1f), zemin],
+        body: c == null
+            ? const Center(child: Text('Şu an çalan bir şarkı yok.'))
+            : Column(
+                children: [
+                  Expanded(child: _KapakAlani(o.tema, c)),
+                  SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+                      child: _denetimler(context, c),
+                    ),
                   ),
-                ),
+                ],
               ),
-            if (retro)
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Colors.transparent, Color(0xe60a0418)],
-                    stops: [.45, .8],
-                  ),
-                ),
-              ),
-            SafeArea(
-              child: c == null
-                  ? const Center(child: Text('Şu an çalan bir şarkı yok.'))
-                  : _govde(context, c, retro),
-            ),
-          ],
-        ),
       );
     },
   );
 
-  Widget _govde(BuildContext context, Calan c, bool retro) => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 48, 24, 20),
-    child: Column(
-      children: [
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, k) {
-              final boy = k.biggest.shortestSide * (retro ? .55 : .92);
-              return Align(
-                alignment: retro ? const Alignment(0, -.75) : Alignment.center,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: const [
-                      BoxShadow(color: Colors.black54, blurRadius: 36),
-                    ],
+  Widget _denetimler(BuildContext context, Calan c) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      const SizedBox(height: 20),
+      Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  c.sarki.ad,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
                   ),
-                  child: Kapak(c.sarki, boy: boy, kose: 16),
                 ),
-              );
-            },
+                const SizedBox(height: 4),
+                Text(
+                  c.sarki.alt,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: context.r.soluk, fontSize: 16),
+                ),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 20),
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    c.sarki.ad,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    c.sarki.alt,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white70, fontSize: 16),
-                  ),
-                ],
-              ),
+          IconButton(
+            tooltip: 'Beğenilenler’e ekle',
+            icon: const Icon(Icons.favorite_border),
+            onPressed: () => o.begen(c.sarki),
+          ),
+        ],
+      ),
+      const SizedBox(height: 10),
+      IlerlemeCubugu(o, c),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          IconButton(
+            tooltip: 'Karıştır',
+            onPressed: o.karistir,
+            icon: Icon(
+              Icons.shuffle,
+              color: c.karisik ? context.r.vurgu : null,
             ),
-            IconButton(
-              tooltip: 'Beğenilenler’e ekle',
-              icon: const Icon(Icons.favorite_border),
-              onPressed: () => o.begen(c.sarki),
+          ),
+          IconButton(
+            tooltip: 'Önceki',
+            iconSize: 42,
+            onPressed: o.geri,
+            icon: const Icon(Icons.skip_previous),
+          ),
+          IconButton.filled(
+            tooltip: c.caliyor ? 'Duraklat' : 'Çal',
+            iconSize: 44,
+            padding: const EdgeInsets.all(14),
+            onPressed: o.calDuraklat,
+            icon: Icon(c.caliyor ? Icons.pause : Icons.play_arrow),
+          ),
+          IconButton(
+            tooltip: 'Sonraki',
+            iconSize: 42,
+            onPressed: o.ileri,
+            icon: const Icon(Icons.skip_next),
+          ),
+          IconButton(
+            tooltip: 'Tekrar',
+            onPressed: o.tekrarla,
+            icon: Icon(
+              c.tekrar == Tekrar.track ? Icons.repeat_one : Icons.repeat,
+              color: c.tekrar == Tekrar.off ? null : context.r.vurgu,
             ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        IlerlemeCubugu(o, c),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            IconButton(
-              tooltip: 'Karıştır',
-              onPressed: o.karistir,
-              icon: Icon(Icons.shuffle, color: c.karisik ? yesil : null),
-            ),
-            IconButton(
-              tooltip: 'Önceki',
-              iconSize: 42,
-              onPressed: o.geri,
-              icon: const Icon(Icons.skip_previous),
-            ),
-            IconButton.filled(
-              tooltip: c.caliyor ? 'Duraklat' : 'Çal',
-              iconSize: 44,
-              padding: const EdgeInsets.all(14),
-              onPressed: o.calDuraklat,
-              icon: Icon(c.caliyor ? Icons.pause : Icons.play_arrow),
-            ),
-            IconButton(
-              tooltip: 'Sonraki',
-              iconSize: 42,
-              onPressed: o.ileri,
-              icon: const Icon(Icons.skip_next),
-            ),
-            IconButton(
-              tooltip: 'Tekrar',
-              onPressed: o.tekrarla,
-              icon: Icon(
-                c.tekrar == Tekrar.track ? Icons.repeat_one : Icons.repeat,
-                color: c.tekrar == Tekrar.off ? null : yesil,
-              ),
-            ),
-          ],
-        ),
-        TextButton.icon(
-          onPressed: () => _altSayfa(context, _Sira(o)),
-          icon: const Icon(Icons.queue_music),
-          label: const Text('Sıradaki şarkılar'),
-        ),
-      ],
-    ),
+          ),
+        ],
+      ),
+      TextButton.icon(
+        onPressed: () => _altSayfa(context, _Sira(o)),
+        icon: const Icon(Icons.queue_music),
+        label: const Text('Sıradaki şarkılar'),
+      ),
+    ],
   );
 }
+
+/// Kapak ve temanın sahnesi. Sahne kapağın altında ekranın iki yanına uzanır.
+class _KapakAlani extends StatelessWidget {
+  const _KapakAlani(this.tema, this.c);
+  final Tema tema;
+  final Calan c;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, k) {
+      final ust = MediaQuery.paddingOf(context).top + 48;
+      final w = k.maxWidth, h = k.maxHeight;
+      final klasik = tema.gorunum == Gorunum.klasik;
+      final retro = tema.gorunum == Gorunum.retrowave;
+      final sahneBoyu = klasik || retro ? 0.0 : (w * .48).clamp(0.0, h * .42);
+      final alan = h - ust - sahneBoyu - (klasik ? 20 : 16);
+      final boy = (retro ? min(alan * .5, w * .5) : alan).clamp(40.0, w - 48);
+      return Stack(
+        children: [
+          Positioned.fill(
+            child: retro
+                ? Retrowave(akiyor: c.caliyor)
+                : DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          renk(ustRenk(tema)),
+                          klasik ? context.r.zemin : renk(ustRenk(tema)),
+                        ],
+                      ),
+                    ),
+                  ),
+          ),
+          if (sahneBoyu > 0)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: sahneBoyu,
+              child: Sahne(tema, akiyor: c.caliyor),
+            ),
+          Positioned(
+            top: ust + (retro ? 0 : (alan - boy).clamp(0, 999) / 2),
+            left: (w - boy) / 2,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: const [
+                  BoxShadow(color: Colors.black54, blurRadius: 36),
+                ],
+              ),
+              child: Kapak(
+                c.sarki,
+                boy: boy,
+                // Piksel Bahçe'de köşeler masaüstündeki gibi keskindir.
+                kose: tema.gorunum == Gorunum.piksel ? 0 : 16,
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+void jamAc(BuildContext context, Oynatici o) => unawaited(
+  showModalBottomSheet<void>(
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (_) => SafeArea(child: JamSayfasi(o)),
+  ),
+);
 
 void _altSayfa(BuildContext context, Widget icerik) => unawaited(
   showModalBottomSheet<void>(
@@ -1031,63 +1157,6 @@ void _altSayfa(BuildContext context, Widget icerik) => unawaited(
     builder: (_) => SafeArea(child: icerik),
   ),
 );
-
-class IlerlemeCubugu extends StatefulWidget {
-  const IlerlemeCubugu(this.o, this.c, {super.key});
-  final Oynatici o;
-  final Calan c;
-  @override
-  State<IlerlemeCubugu> createState() => _IlerlemeCubuguState();
-}
-
-class _IlerlemeCubuguState extends State<IlerlemeCubugu> {
-  Timer? _saat;
-  double? _tutulan;
-
-  @override
-  void initState() {
-    super.initState();
-    _saat = Timer.periodic(const Duration(milliseconds: 500), (_) {
-      if (widget.c.caliyor && _tutulan == null) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _saat?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final sure = widget.c.sarki.sure;
-    final son = sure.inMilliseconds.toDouble();
-    final an = _tutulan ?? widget.c.simdi().inMilliseconds.toDouble();
-    return Column(
-      children: [
-        Slider(
-          max: son > 0 ? son : 1,
-          value: an.clamp(0, son > 0 ? son : 1),
-          onChanged: son <= 0 ? null : (v) => setState(() => _tutulan = v),
-          onChangeEnd: (v) {
-            unawaited(widget.o.konumaGit(Duration(milliseconds: v.round())));
-            setState(() => _tutulan = null);
-          },
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 22),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(sureYaz(Duration(milliseconds: an.round()))),
-              Text(sureYaz(sure)),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
 
 class _Sira extends StatelessWidget {
   _Sira(this.o) : _veri = o.spotify.sira();
@@ -1117,8 +1186,11 @@ class _Cihazlar extends StatelessWidget {
         'Speaker' => Icons.speaker,
         'TV' => Icons.tv,
         _ => Icons.devices_other,
-      }, color: c.etkin ? yesil : null),
-      title: Text(c.ad, style: TextStyle(color: c.etkin ? yesil : null)),
+      }, color: c.etkin ? context.r.vurgu : null),
+      title: Text(
+        c.ad,
+        style: TextStyle(color: c.etkin ? context.r.vurgu : null),
+      ),
       onTap: () {
         unawaited(o.cihazaGec(c));
         Navigator.of(context).pop();

@@ -82,9 +82,18 @@ Spotirust en fazla sekiz liste kimliğini şifreli Web API oturumuyla birlikte s
 
 ## Android
 
-`mobile` klasöründeki uygulama telefondaki Spotify uygulamasını yönetir, sesi kendisi çalmaz. Spotify uygulaması ve Premium gerekir. Arama, kitaplık, sanatçı ve albüm sayfaları, sıra, cihaz seçimi ile Klasik ve Retrowave temaları vardır. Jam henüz yoktur. Oturum, Android Keystore ile şifrelenerek yalnızca telefonda saklanır.
+`mobile` klasöründeki uygulama telefondaki Spotify uygulamasını yönetir, sesi kendisi çalmaz. Spotify uygulaması ve Premium gerekir. Arama, kitaplık, sanatçı ve albüm sayfaları, sıra, cihaz seçimi, Jam ve masaüstündeki temaların hepsi vardır. Oturum, Android Keystore ile şifrelenerek yalnızca telefonda saklanır.
 
 Giriş, masaüstündekiyle aynı Client ID ve yönlendirme adresini kullanır. Tarayıcıda izinleri onayladıktan sonra Spotirust'a dön.
+
+**Spotify'a geçmeden çalma:** Spotify kapalıysa Spotirust onu arka planda başlatır. Bunun için bir kez ayar gerekir:
+
+1. [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) içinde uygulamanı aç, **Settings → Edit** bölümünde **Android packages** alanına paket adı `com.spotirust.mobile` ve SHA-1 `47:8B:F3:93:6B:0F:87:6B:00:CA:00:C1:0D:42:44:EA:AC:24:61:2B` değerlerini ekleyip kaydet. APIs/SDKs altında **Android** seçili olsun.
+2. Telefonda **Ayarlar → Arka planda çalma izni** seçeneğine bas ve Spotify'ın izin ekranını onayla.
+
+**Bildirim:** Çalan şarkı ve oynatma tuşları bildirimde görünür. Spotify'ın kendi bildirimi de açık kalır.
+
+**Güncelleme:** Yeni sürüm çıkınca uygulama haber verir. **Güncelle** dediğinde APK GitHub'dan iner, doğrulanır ve Android'in kurulum ekranı açılır. İlk seferde Android, Spotirust'a uygulama yükleme izni vermeni ister.
 
 ## Hesap bağlantısı
 
