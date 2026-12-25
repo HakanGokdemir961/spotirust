@@ -32,6 +32,11 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 ### Şarkı sözleri
 
 - [ ] Ana oynatıcıda şarkı sözleri olsun.
+  - İstenen (Arda, 25 Aralık 2026): Ana ekranın altındaki oynatıcı çubuğuna bir tuş konsun, basınca şarkı sözleri ekranı açılsın. Sözler şarkının süresiyle senkron ilerlesin. Şimdilik yalnızca not, Arda istemeden başlama.
+  - Kaynak sırası: önce LRCLIB, orada bulunamazsa veya çalışmazsa yedek olarak Genius.
+  - [Tahmin] Genius sözlerinde zaman bilgisi yok, resmî API'si de söz metnini vermiyor, yalnızca şarkı bilgisi ve sayfa bağlantısı veriyor. Yedekte senkron gösterim olmaz. Sayfadan metin kazımak yerine Genius sayfasını açan bağlantı düşünülebilir. Başlamadan önce doğrula.
+  - LRCLIB'de zamanlı söz yoksa düz metin senkronsuz gösterilsin, hiç yoksa "Söz bulunamadı" yazsın.
+  - Engel sürüyor: Spotify kuralları başka servisten söz eklemeyi yasaklıyor. Aşağıdaki "Ana oynatıcıda şarkı sözleri" bölümüne bak, başlamadan önce Arda'ya hatırlat.
 
 ### Çalma listeleri
 
