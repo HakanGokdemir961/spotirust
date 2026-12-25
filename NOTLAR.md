@@ -88,6 +88,12 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 - [ ] Masaüstündeki temaların hepsi mobile aktarılsın. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
   - Mobilde Klasik ve Retrowave var. Eksikler: Yunuslar, Örümcek ve Winamp.
   - [Kod] Masaüstü çizimleri `src/ui/radio.rs`, `src/ui/layout.rs` ve `src/theme.rs` içinde. GDI kodu taşınamaz, temalar Flutter'da yeniden çizilir. Mobil tema seçimi `mobile/lib/ekranlar.dart` içinde.
+- [ ] Mobilde tema ayarları olsun. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+  - Masaüstündeki gibi tema seçimi, renk seçenekleri ve renkleri sıfırlama. Yukarıdaki tema aktarma işiyle birlikte yapılması uygun.
+- [ ] Mobilde otomatik güncelleme olsun. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+  - Yeni sürüm çıkınca uygulama haber versin, APK'yı indirip kurulumu başlatsın. Ayarlar'da masaüstündeki gibi açma/kapama olsun.
+  - [Tahmin] Android, mağaza dışından kurulan uygulamada "bilinmeyen uygulama yükleme" izni ve genellikle kurulum onayı ister. Masaüstündeki gibi tamamen sessiz olmayabilir.
+  - Her APK aynı imza anahtarıyla imzalanmalı ve sürüm kodu artmalı, yoksa güncelleme kurulmaz (`AGENTS.md`, "Android uygulaması").
 - [ ] Mobildeki mini oynatıcı bildirimlerde olsun. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
   - Bildirimden çalan şarkı görülüp oynat/duraklat, önceki ve sonraki kullanılabilsin.
   - [Kod] Uygulama içindeki mini oynatıcı `mobile/lib/ekranlar.dart` `MiniOynatici`. Bildirim izni ve bildirim kodu henüz yok.
