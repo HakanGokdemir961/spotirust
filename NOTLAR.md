@@ -10,8 +10,10 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 
 ### Dinleme
 
-- [ ] Jam sunucusu Cloudflare'e yüklenecek, adresi `SPOTIRUST_JAM_SERVER` ile derlemeye eklenecek. Kod ve yerel deneme hazır (0.8), gerçek iki hesapla denenmedi.
+- [ ] Jam yayınlanacak. **Arda "yayınla" deyince yapılacak, o zamana kadar başlama.** (Arda, 25 Aralık 2026) Kod ve yerel deneme hazır (0.8), gerçek iki hesapla denenmedi.
   - 25 Aralık 2026: Sunucu olmadığı için Jam v0.8.0'da gizlendi (`jam::available`). Adres derlemeye eklenince düğme ve kodla katılma kendiliğinden geri gelir, sürüm notuna da o zaman yazılacak.
+  - 25 Aralık 2026: Sunucu Cloudflare'de hazır: `wss://spotirust-jam.spotirust.workers.dev`. Kök adres "Spotirust Jam" cevabını verdi, oda bağlantısı canlı sunucuda denenmedi.
+  - Yayınlarken: Canlı sunucuyu `jam-sunucu/deneme.mjs` ile dene, iki gerçek hesapla sına, `SPOTIRUST_JAM_SERVER` bu adresle derle, `CHANGELOG.md` dosyasına Jam'i ekle.
 - [x] Spotirust'tan Jam başlatma ve Jam'e davet etme. Spotify'ın Jam'i değil, Spotirust'ın kendi özelliği olacak ("Kararlar" bölümüne bak).
 
 ### Arama
@@ -69,7 +71,7 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
   - İki ayrı hedef var: Spotify kuruluyken ekranın Spotify'a geçmemesi ve Spotify hiç kurulu değilken çalma. İkincisi için sesi telefonda çalacak resmî bir yol gerekir. Yukarıdaki Soloist ve Android SDK notlarına göre şu an bilinen yok, başlamadan önce yeniden araştır.
 - [ ] Mobil uygulamaya Jam eklenecek. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
   - [Kod] Masaüstündeki Jam istemcisi `src/ui/jam.rs`, sunucusu `jam-sunucu/`. Mobil istemci aynı sunucuyu ve mesajları kullanmalı ki telefon ve bilgisayar aynı Jam'e katılabilsin.
-  - Önce "Dinleme" başlığındaki sunucu işi bitmeli. Sunucu adresi mobil derlemeye de verilmeli, adres yoksa Jam masaüstündeki gibi gizli kalmalı.
+  - Sunucu hazır, adresi "Dinleme" başlığında. Adres mobil derlemeye de verilmeli, verilmezse Jam masaüstündeki gibi gizli kalmalı.
 - [ ] Masaüstündeki temaların hepsi mobile aktarılsın. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
   - Mobilde Klasik ve Retrowave var. Eksikler: Yunuslar, Örümcek ve Winamp.
   - [Kod] Masaüstü çizimleri `src/ui/radio.rs`, `src/ui/layout.rs` ve `src/theme.rs` içinde. GDI kodu taşınamaz, temalar Flutter'da yeniden çizilir. Mobil tema seçimi `mobile/lib/ekranlar.dart` içinde.
