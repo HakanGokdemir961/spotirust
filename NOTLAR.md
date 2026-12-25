@@ -10,7 +10,8 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 
 ### Dinleme
 
-- [ ] Jam yayınlanacak. **Arda "yayınla" deyince yapılacak, o zamana kadar başlama.** (Arda, 25 Aralık 2026) Kod ve yerel deneme hazır (0.8), gerçek iki hesapla denenmedi.
+- [ ] Jam yayınlanacak. Arda 25 Aralık 2026'da "yayınla" dedi, sunucu adresi koda varsayılan olarak eklendi (`src/ui/jam.rs` `SERVER`). Artık her derlemede Jam açık, boş `SPOTIRUST_JAM_SERVER` ile gizlenir.
+  - 25 Aralık 2026: Canlı sunucu `jam-sunucu/deneme.mjs` ile denendi, tamamı geçti. Kalan: iki gerçek hesapla denemek ve yeni sürümü çıkarmak.
   - 25 Aralık 2026: Sunucu olmadığı için Jam v0.8.0'da gizlendi (`jam::available`). Adres derlemeye eklenince düğme ve kodla katılma kendiliğinden geri gelir, sürüm notuna da o zaman yazılacak.
   - 25 Aralık 2026: Sunucu Cloudflare'de hazır: `wss://spotirust-jam.spotirust.workers.dev`. Kök adres "Spotirust Jam" cevabını verdi, oda bağlantısı canlı sunucuda denenmedi.
   - Yayınlarken: Canlı sunucuyu `jam-sunucu/deneme.mjs` ile dene, iki gerçek hesapla sına, `SPOTIRUST_JAM_SERVER` bu adresle derle, `CHANGELOG.md` dosyasına Jam'i ekle.
@@ -31,7 +32,11 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 
 ### Şarkı sözleri
 
-- [ ] Ana oynatıcıda şarkı sözleri olsun.
+- [x] Ana oynatıcıda şarkı sözleri olsun.
+  - 25 Aralık 2026: Yapıldı, `src/ui/lyrics.rs`. Alt çubukta karıştırmanın solundaki mikrofon tuşu açar. Söz yalnızca bu ekran açıkken aranır. Satıra tıklayınca şarkı oraya sarılır.
+  - [Kaynak] LRCLIB'in gerçek yanıtları denendi: `/get` süre 1 ile 3600 saniye arasında değilse 400, şarkı yoksa 404 dönüyor. İkisinde de `/search` ile aranıyor. Süresi 3 saniyeden fazla farklı kaydın zamanları kullanılmıyor.
+  - Genius söz metni vermediği için yalnızca arama bağlantısı var.
+  - Uygulamanın LRCLIB'e bağlanması gerçek Windows'ta denenmedi (Wine'da WinRT yok).
   - İstenen (Arda, 25 Aralık 2026): Ana ekranın altındaki oynatıcı çubuğuna bir tuş konsun, basınca şarkı sözleri ekranı açılsın. Sözler şarkının süresiyle senkron ilerlesin.
   - Karar (Arda, 25 Aralık 2026): Spotify kuralları ve API erişimi riski anlatıldı, Arda riski kabul edip yapılmasını istedi. Temalardan sonra yapılacak.
   - Kaynak sırası: önce LRCLIB, orada bulunamazsa veya çalışmazsa yedek olarak Genius.
@@ -153,7 +158,7 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 
 ## Kararlar
 
-- **Geliştirme sırası.** (Arda, 25 Aralık 2026) Arda notlardaki işlere başlanmasını istedi. Önce masaüstü temaları (yapıldı), sonra şarkı sözleri, ardından mobil işler. Jam yayını hâlâ Arda'nın "yayınla" demesini bekliyor.
+- **Geliştirme sırası.** (Arda, 25 Aralık 2026) Arda notlardaki işlere başlanmasını istedi. Önce masaüstü temaları (yapıldı), sonra şarkı sözleri (yapıldı), ardından mobil işler. Arda aynı gün Jam için de "yayınla" dedi.
 - **Jam, Spotirust üzerinden yapılacak.** (Arda, 24 Aralık 2026) Arda'ya göre Spotify'ın kendi Jam'i zaten düzgün çalışmıyor, ona dayanılmayacak.
   - Arada kendi küçük sunucumuz var: Cloudflare Workers, `jam-sunucu`. Yalnızca şarkı ve konum bilgisini iletir.
   - [Kaynak] Risk: Spotify kuralları tek kaynaktan birçok kişiye yayını yasaklıyor. Herkes kendi hesabından çalıyor ama Spotify'ın buna izin verdiğine dair resmî bir cevap bulunamadı. Arda bunu bilerek onayladı.
@@ -226,7 +231,7 @@ Satır numaraları kayabilir, fonksiyon adıyla ara. Genel kurallar `AGENTS.md` 
 
 ### Ana oynatıcıda şarkı sözleri
 
-- [Kaynak] **Engel:** [Spotify Developer Policy](https://developer.spotify.com/policy.md) III. bölüm 5. madde, başka servislerden gelen içeriğin (şarkı sözleri açıkça sayılıyor) entegre edilmesini yasaklıyor. Uygulamanın API erişimi risk altına girebilir. Arda beklemesini istedi, başlama.
+- [Kaynak] **Engel:** [Spotify Developer Policy](https://developer.spotify.com/policy.md) III. bölüm 5. madde, başka servislerden gelen içeriğin (şarkı sözleri açıkça sayılıyor) entegre edilmesini yasaklıyor. Uygulamanın API erişimi risk altına girebilir. Arda 25 Aralık 2026'da riski kabul etti.
 - [Kaynak] [Soloist WebSocket](https://developer.spotify.com/personal/documentation/soloist/reference/websocket-api) belgelerinde söz bilgisi yok.
 - [Kaynak] Teknik olarak olası kaynak [LRCLIB](https://context7.com/tranxuanthang/lrclib/llms.txt): `GET /api/get`, şarkı ve sanatçı adıyla, süre ±2 saniye eşleşiyor, zamanlı LRC metni dönüyor. Sözlerin telif durumu ve kullanım koşulları incelenmedi.
 - [Kod] Yer: `ui/layout.rs` `home`. Konum `Player::progress` ile hesaplanıyor. Yerel modda 3, Web API modunda 8 saniyede bir yenilendiği için zamanlama kayabilir. Çalan şarkı adı dışarı gönderilecekse README'deki gizlilik bölümüne yazılmalı.

@@ -121,9 +121,14 @@ Sıra özelliği Soloist veya Spotify Connect ile çalışır. Windows medya otu
 
 Soloist'te bir çalma listesi, albüm veya sanatçı bitince Spotirust, çalan sanatçılara ve türlere göre aramayla bulduğu farklı şarkıları sıraya ekler. Bunlar Spotify'ın kendi önerileri değildir ve Web API bağlantısı gerektirir. **Tekrar** açıksa liste başa döner. Bağlantı yoksa veya şarkı bulunamazsa Spotify'ın otomatik çalması devam eder.
 
-### Jam
+### Şarkı sözleri
 
-Jam henüz yayınlanan sürümlerde görünmez. Yalnızca `SPOTIRUST_JAM_SERVER` ile sunucu adresi verilen derlemelerde açılır.
+Alt çubukta **Karıştır**'ın solundaki mikrofon tuşu çalan şarkının sözlerini açar. Zamanlı sözler müziği izler. Tekerlekle başka bir yere bakarsan birkaç saniye sonra çalan satıra döner. Bir satıra tıklayınca şarkı oraya sarılır.
+
+- Sözler [LRCLIB](https://lrclib.net) üzerinden gelir. Bu ekran açıkken şarkının adı, sanatçısı, albümü ve süresi LRCLIB'e gönderilir. Ekran kapalıyken hiçbir şey gönderilmez.
+- Zamanlı söz yoksa düz metin gösterilir. Hiç yoksa **Genius’ta ara** düğmesi tarayıcıyı açar.
+
+### Jam
 
 Arkadaşlarınla aynı anda dinlemek için **Sıra** panelindeki **Jam** düğmesinden **Jam başlat** seçeneğine bas ve kopyalanan `JAM-…` kodunu gönder. Katılmak için **Kodla katıl** seçeneğine bas, kodu arama kutusuna yapıştır ve Enter'a bas. En fazla 10 kişi katılabilir.
 

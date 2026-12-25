@@ -13,10 +13,11 @@ const JOIN: usize = 2;
 const COPY: usize = 3;
 const LEAVE: usize = 4;
 
-/// Address of the server, without a path.
+/// Address of the server, without a path. A build can name another one; an
+/// empty address hides Jam.
 const SERVER: &str = match option_env!("SPOTIRUST_JAM_SERVER") {
     Some(address) => address,
-    None => "",
+    None => "wss://spotirust-jam.spotirust.workers.dev",
 };
 const LETTERS: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 /// Differences up to this many milliseconds are left alone.

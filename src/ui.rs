@@ -17,6 +17,7 @@ mod jam;
 mod jog;
 mod keyboard;
 mod layout;
+mod lyrics;
 mod offline;
 mod queue;
 mod radio;
@@ -49,6 +50,8 @@ enum Action {
     Update,
     ToggleQueue,
     QueuePanel,
+    Lyrics,
+    RetryLyrics,
     Jam,
     SongLink(Option<usize>),
     Filter(Kind),
@@ -255,6 +258,7 @@ struct App {
     artist_profiles: std::collections::HashMap<(String, String), Option<Item>>,
     similar: similar::Similar,
     follow: follow::Follow,
+    lyrics: lyrics::Lyrics,
     artist_pending: bool,
     artist_retry: std::collections::HashMap<(String, String), Instant>,
     view: View,
@@ -341,6 +345,7 @@ impl App {
             artist_profiles: Default::default(),
             similar: Default::default(),
             follow: Default::default(),
+            lyrics: Default::default(),
             artist_pending: false,
             artist_retry: Default::default(),
             view: View::Discover,
@@ -711,6 +716,8 @@ impl App {
     fn scroll_end(&self) -> f32 {
         let count = if self.view == View::Discover {
             self.home_rows
+        } else if self.view == View::Lyrics {
+            self.lyrics.rows()
         } else if self.view == View::Home {
             self.history.len().saturating_sub(1)
         } else {
@@ -721,6 +728,9 @@ impl App {
     fn scroll_rows(&mut self, rows: f32) {
         let end = self.scroll_end();
         self.scroll.push(rows, end, self.more);
+        if self.view == View::Lyrics {
+            self.lyrics.touched = Some(Instant::now());
+        }
         // Ask for the next page one screen before the list runs out.
         if rows > 0. && self.scroll.to + self.capacity >= end {
             self.load_more();
@@ -921,6 +931,7 @@ impl App {
         }
         dirty |= self.local_tick();
         dirty |= self.volume.expire();
+        dirty |= self.lyrics_tick(now);
         if let Some(rx) = &self.track_covers.pending {
             for (url, data) in rx.try_iter() {
                 self.track_covers.images.insert(url, data);
@@ -1625,6 +1636,8 @@ impl App {
                 self.queue.due = None;
             }
             Action::QueuePanel => {}
+            Action::Lyrics => self.toggle_lyrics(),
+            Action::RetryLyrics => self.retry_lyrics(),
             Action::Jam => self.jam.menu = true,
             Action::Send(Command::RemoveTrack { playlist, uri }) => {
                 if !self.connected
@@ -3659,6 +3672,24 @@ mod tests {
                 }
             }
             app.player.as_mut().unwrap().position = 78000;
+            let item = app.player.as_ref().unwrap().item.clone();
+            app.navigate(View::Lyrics, 0);
+            for (name, text) in [
+                (
+                    "lyrics",
+                    "[00:50.00]Işıklar söndü sahilde\n[01:00.00]\n[01:09.00]Bir gemi geçiyor uzaktan, adını bilmediğim bir limana doğru sessizce\n[01:15.00]Yol uzun, gece kısa\n[01:22.00]Şimdi çığ gibi büyür özlem\n[01:30.00]Rüzgâr eser, ben giderim\n[01:40.00]Kıyıda bir ışık kalır\n[01:50.00]Üşür ellerim",
+                ),
+                ("lyrics-plain", "Işıklar söndü sahilde\n\nYol uzun, gece kısa"),
+                ("lyrics-none", ""),
+            ] {
+                app.lyrics.show(&item, text);
+                app.lyrics_tick(Instant::now());
+                for main in [MiniTheme::Classic, MiniTheme::Gothic] {
+                    app.theme.2 = main;
+                    frame(&mut app, &format!("{main:?}-{name}"), w, h);
+                    frame(&mut app, &format!("{main:?}-{name}"), 874, 590);
+                }
+            }
             app.theme = Theme::default();
             app.view = View::Settings;
             for (tab, name) in [

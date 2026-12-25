@@ -2,6 +2,14 @@
 
 ## Yayınlanacak
 
+### Şarkı sözleri
+
+- Alt çubuktaki mikrofon tuşu şarkı sözlerini açar. Zamanlı sözler müzikle birlikte ilerler, bir satıra tıklayınca şarkı oradan devam eder. Sözler LRCLIB'den gelir, bulunamazsa Genius'ta arama bağlantısı çıkar.
+
+### Jam
+
+- Arkadaşlarınla aynı anda dinleyebilirsin. **Sıra** panelindeki **Jam** düğmesinden başlat ve kodu paylaş ya da **Kodla katıl** seçeneğini kullan. En fazla 10 kişi katılabilir, herkesin Spotirust ve kendi Premium hesabı olmalı.
+
 ### Yeni temalar
 
 - **Piksel Bahçe:** Pastel gökyüzü, tepeler ve çimende uyuyan kedi. Mini oynatıcı el konsolu görünümünde, ekolayzır çiçek sapları olarak uzar.

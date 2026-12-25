@@ -10,7 +10,10 @@ pub(super) fn clock(ms: u32) -> String {
     format!("{}:{:02}", ms / 60_000, ms / 1000 % 60)
 }
 pub(super) fn search_rect(w: i32, view: &View) -> Rect {
-    let left = X + if matches!(view, View::Playlist(_) | View::Artist(_) | View::Album(_)) {
+    let left = X + if matches!(
+        view,
+        View::Playlist(_) | View::Artist(_) | View::Album(_) | View::Lyrics
+    ) {
         50
     } else {
         0
@@ -119,7 +122,7 @@ impl App {
             let lists = self.connected && self.view == View::Lists;
             if matches!(
                 self.view,
-                View::Playlist(_) | View::Artist(_) | View::Album(_)
+                View::Playlist(_) | View::Artist(_) | View::Album(_) | View::Lyrics
             ) {
                 self.button(
                     c,
@@ -180,6 +183,7 @@ impl App {
                 View::Discover => self.discover(c, w, h),
                 View::Home => self.home(c, w, h),
                 View::Soloist => self.soloist(c, w),
+                View::Lyrics => self.lyrics_page(c, w, h),
                 View::Account => self.account(c, w),
                 View::Settings => self.settings(c, w),
                 _ => self.library(c, w, h),
@@ -217,6 +221,10 @@ impl App {
                 let tip = Rect(r.0 - 78, r.1 - 32, 116, 30);
                 c.round(tip, 8, HOVER);
                 c.center(tip, "Sıraya ekle", 14, 600, INK);
+            } else if let Some((r, Action::Lyrics)) = self.hit(self.mouse) {
+                let tip = Rect(r.0 - 40, r.1 - 36, 120, 30);
+                c.round(tip, 8, HOVER);
+                c.center(tip, "Şarkı sözleri", 14, 600, INK);
             } else if let Some((r, Action::AddSimilar(_))) = self.hit(self.mouse) {
                 let tip = Rect(r.0 - 78, r.1 - 32, 116, 30);
                 c.round(tip, 8, HOVER);
@@ -2058,7 +2066,7 @@ impl App {
         radio::trim(c, self.theme.2, w, y, p.progress(self.updated));
         c.sleeve(20, y + 21, 54, p.cover.as_ref());
         let cx = w / 2;
-        let nw = cx - 235;
+        let nw = cx - 266;
         self.target(Rect(14, y + 15, 68, 68), Action::Go(View::Home));
         let title = Rect(88, y + 23, nw, 23);
         let hot = active && self.target(title, Action::SongLink(None));
@@ -2107,6 +2115,23 @@ impl App {
             );
         }
         let cy = y + 34;
+        let words = Rect(cx - 169, cy - 20, 40, 40);
+        let hover = self.target(words, Action::Lyrics);
+        let open = self.view == View::Lyrics;
+        if hover {
+            c.circle(cx - 149, cy, 19, HOVER);
+        }
+        let color = if open {
+            GREEN
+        } else if hover {
+            INK
+        } else {
+            DIM
+        };
+        c.icon(words, "\u{e720}", 18, color);
+        if open {
+            c.circle(cx - 149, cy + 16, 2, GREEN);
+        }
         let qr = Rect(cx + 178, cy - 16, 72, 32);
         let hover = self.target(qr, Action::ToggleQueue);
         c.round(

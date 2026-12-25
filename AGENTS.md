@@ -36,7 +36,7 @@ Jam sunucusu (Node gerekir, `jam-sunucu` içinde):
 
 - Yerelde çalıştır: `npx wrangler dev`, sonra dene: `node deneme.mjs ws://127.0.0.1:8787`
 - Uygulamayla birlikte: `SPOTIRUST_JAM_SERVER=ws://127.0.0.1:8787` ile `cargo test two_apps_meet -- --ignored`
-- Yayın derlemesinde `SPOTIRUST_JAM_SERVER` sunucunun `wss://` adresi, `SPOTIRUST_CLIENT_ID` herkese açık Client ID olmalı. Jam adresi verilmezse Jam arayüzde görünmez.
+- Yayın derlemesinde `SPOTIRUST_CLIENT_ID` herkese açık Client ID olmalı. Jam sunucusunun adresi `src/ui/jam.rs` içindedir. `SPOTIRUST_JAM_SERVER` başka bir adres verir, boş bırakılırsa Jam gizlenir.
 
 Android uygulaması (Flutter gerekir, `mobile` içinde):
 
@@ -57,6 +57,7 @@ Android uygulaması (Flutter gerekir, `mobile` içinde):
 | `src/spectrum.rs` | Ses bantlarının ölçülmesi |
 | `src/ui.rs`, `src/ui/` | Pencere olayları, yerleşim, mini oynatıcı ve temalar |
 | `src/ui/follow.rs` | Soloist'te liste bitince çalacak şarkılar |
+| `src/ui/lyrics.rs` | Şarkı sözleri ekranı (LRCLIB) |
 | `src/ui/jam.rs`, `jam-sunucu/` | Jam istemcisi ve sunucusu |
 | `mobile/` | Flutter ile Android uygulaması |
 | `src/draw.rs`, `src/theme.rs` | Çizim katmanı ve tema |

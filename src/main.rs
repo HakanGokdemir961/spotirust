@@ -36,6 +36,7 @@ fn open(url: &str) -> Result<()> {
         "https://accounts.spotify.com/",
         "https://developer.spotify.com/",
         "https://open.spotify.com/",
+        "https://genius.com/search?q=",
         "spotify:",
     ]
     .iter()
@@ -153,6 +154,7 @@ enum View {
     Editor(Option<String>),
     Downloads,
     Soloist,
+    Lyrics,
 }
 #[derive(Clone, Debug)]
 struct Page {
