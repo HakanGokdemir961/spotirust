@@ -67,6 +67,9 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
   - Sorun: Mobilde şarkı başlatınca Spotify uygulaması açılıyor, Spotify olmadan çalınamıyor.
   - [Kod] Mobil uygulama sesi kendisi çalmıyor, Web API ile bir Spotify cihazına komut gönderiyor (`mobile/lib/spotify.dart` `cal`). Spotify yalnızca etkin veya seçilebilir cihaz bulunamayınca açılıyor: `mobile/lib/oynatici.dart` `_cihazla`, `mobile/lib/main.dart` `spotifyUygulamasiniAc`.
   - İki ayrı hedef var: Spotify kuruluyken ekranın Spotify'a geçmemesi ve Spotify hiç kurulu değilken çalma. İkincisi için sesi telefonda çalacak resmî bir yol gerekir. Yukarıdaki Soloist ve Android SDK notlarına göre şu an bilinen yok, başlamadan önce yeniden araştır.
+- [ ] Mobil uygulamaya Jam eklenecek. (Arda, 25 Aralık 2026) Şimdilik yalnızca not, Arda istemeden başlama.
+  - [Kod] Masaüstündeki Jam istemcisi `src/ui/jam.rs`, sunucusu `jam-sunucu/`. Mobil istemci aynı sunucuyu ve mesajları kullanmalı ki telefon ve bilgisayar aynı Jam'e katılabilsin.
+  - Önce "Dinleme" başlığındaki sunucu işi bitmeli. Sunucu adresi mobil derlemeye de verilmeli, adres yoksa Jam masaüstündeki gibi gizli kalmalı.
 
 ### Pasif
 
