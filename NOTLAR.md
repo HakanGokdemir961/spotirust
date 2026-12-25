@@ -77,10 +77,11 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
     - İlerleme çubuğu: Dikenli gül dalı uzar, ucunda kırmızı gül durur.
   - **JDM** (gece Tokyo otoyolu)
     - Renkler: arka plan gece laciverti `#0d111c`, vurgu yarış turuncusu `#ff6a1a`, yazı buz beyazı `#eef3f8`, mini ekran gösterge camgöbeği `#4fe3d0`.
-    - Ana oynatıcı: Yağmurlu gece otoyolu, ıslak asfaltta tabela yansımaları, uzakta şehir ışıkları ve park etmiş, modifiyeli bir Japon spor araba.
+    - Ana oynatıcı: Yağmurlu gece otoyolu, ıslak asfaltta tabela yansımaları, uzakta şehir ışıkları ve park etmiş, modifiyeli bir 350Z.
     - Mini oynatıcı: Araba göstergesi görünümü. Soldaki devir saati oynat tuşudur, ibresi müziğin gücüyle oynar. Ekolayzır devir ışıkları gibi yeşilden kırmızıya yanar. Duraklayınca ibre rölantiye iner.
     - İlerleme çubuğu: Araba yan yan kayarak (drift) ilerler, arkasında lastik izi ve hafif duman bırakır.
-    - Retrowave'deki arabadan farklı dursun: neon gün batımı yok, gerçekçi gece ve gösterge havası var. Marka logosu ve birebir model kullanılmasın.
+    - Retrowave'deki arabadan farklı dursun: neon gün batımı yok, gerçekçi gece ve gösterge havası var. Marka logosu ve yazısı kullanılmasın.
+    - Araba Nissan 350Z olsun. (Arda, 25 Aralık 2026) Uzun kaput, kısa arka, kavisli tavan, dikey kapı kolu ve dikey farlarıyla tanınsın. Hafif modifiyeli: alçak, geniş jantlı, arka kanatlı. Ana oynatıcıda ve ilerleme çubuğunda aynı araba görünsün.
   - [Kod] `src/theme.rs` `MiniTheme` içine üç yeni tür eklenir, mini çizimler `src/ui/radio/` altında ayrı dosya olur. Ayarlar'daki iki tema sekmesi, **Temaları eşle** ve ayarın kaydedilip okunması da kontrol edilmeli.
   - Okunabilirlik önce gelir: şarkı adları süslü veya piksel yazı tipiyle okunmaz hale gelmesin, Türkçe harfler çıksın. Karakterler ve çizimler özgün olsun.
   - Bütün temaları mobile aktarma işi bu üçünü de kapsar.
