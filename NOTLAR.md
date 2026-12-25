@@ -11,7 +11,7 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 ### Dinleme
 
 - [ ] Jam yayınlanacak. Arda 25 Aralık 2026'da "yayınla" dedi, sunucu adresi koda varsayılan olarak eklendi (`src/ui/jam.rs` `SERVER`). Artık her derlemede Jam açık, boş `SPOTIRUST_JAM_SERVER` ile gizlenir.
-  - 25 Aralık 2026: Canlı sunucu `jam-sunucu/deneme.mjs` ile denendi, tamamı geçti. Kalan: iki gerçek hesapla denemek ve yeni sürümü çıkarmak.
+  - 25 Aralık 2026: Canlı sunucu `jam-sunucu/deneme.mjs` ile denendi, tamamı geçti. Windows'ta iki uygulama canlı sunucuda buluştu (`two_apps_meet`). Kalan: iki gerçek hesapla denemek.
   - 25 Aralık 2026: Sunucu olmadığı için Jam v0.8.0'da gizlendi (`jam::available`). Adres derlemeye eklenince düğme ve kodla katılma kendiliğinden geri gelir, sürüm notuna da o zaman yazılacak.
   - 25 Aralık 2026: Sunucu Cloudflare'de hazır: `wss://spotirust-jam.spotirust.workers.dev`. Kök adres "Spotirust Jam" cevabını verdi, oda bağlantısı canlı sunucuda denenmedi.
   - Yayınlarken: Canlı sunucuyu `jam-sunucu/deneme.mjs` ile dene, iki gerçek hesapla sına, `SPOTIRUST_JAM_SERVER` bu adresle derle, `CHANGELOG.md` dosyasına Jam'i ekle.
@@ -36,7 +36,7 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
   - 25 Aralık 2026: Yapıldı, `src/ui/lyrics.rs`. Alt çubukta karıştırmanın solundaki mikrofon tuşu açar. Söz yalnızca bu ekran açıkken aranır. Satıra tıklayınca şarkı oraya sarılır.
   - [Kaynak] LRCLIB'in gerçek yanıtları denendi: `/get` süre 1 ile 3600 saniye arasında değilse 400, şarkı yoksa 404 dönüyor. İkisinde de `/search` ile aranıyor. Süresi 3 saniyeden fazla farklı kaydın zamanları kullanılmıyor.
   - Genius söz metni vermediği için yalnızca arama bağlantısı var.
-  - Uygulamanın LRCLIB'e bağlanması gerçek Windows'ta denenmedi (Wine'da WinRT yok).
+  - 25 Aralık 2026: Gerçek Windows'ta LRCLIB ile denendi, sözler yaklaşık bir saniyede geldi.
   - İstenen (Arda, 25 Aralık 2026): Ana ekranın altındaki oynatıcı çubuğuna bir tuş konsun, basınca şarkı sözleri ekranı açılsın. Sözler şarkının süresiyle senkron ilerlesin.
   - Karar (Arda, 25 Aralık 2026): Spotify kuralları ve API erişimi riski anlatıldı, Arda riski kabul edip yapılmasını istedi. Temalardan sonra yapılacak.
   - Kaynak sırası: önce LRCLIB, orada bulunamazsa veya çalışmazsa yedek olarak Genius.
@@ -74,7 +74,7 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 - [x] Üç yeni tema: yumuşak renkli piksel tema, gotik tema ve JDM araba teması. Üçü de hem ana oynatıcıda hem mini oynatıcıda olsun. (Arda, 25 Aralık 2026)
   - 25 Aralık 2026: Yapıldı, `src/ui/radio/` altında `pixel.rs`, `gothic.rs` ve `jdm.rs`. Ortak tuşlar ve yazılar `deck.rs` içinde.
   - Gotik'in vurgu rengi `#b3202e` yerine `#d93a48` oldu, koyu zeminde yazılar okunmuyordu.
-  - Linux'ta Wine ile çizdirilip bakıldı. Gerçek Windows'ta (Segoe simgeleri, yumuşak kenarlar, akıcılık) görülmesi gerekiyor.
+  - Gerçek Windows'ta çizdirilip bakıldı. Müzik çalarken akıcılığı henüz gözle denenmedi.
   - Arda tasarımı ajana bıraktı. Adlar, renkler ve çizimler aşağıdaki öneridir, yaparken ekranda ayarlanabilir.
   - **Piksel Bahçe** (yumuşak piksel tema)
     - Renkler: arka plan koyu lavanta `#2b2640`, vurgu şeftali pembesi `#f4a6b7`, yazı krem `#fff3e4`, mini ekran nane yeşili `#a8e6cf`.
