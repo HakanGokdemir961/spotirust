@@ -1,7 +1,7 @@
 name: spotirust_mobile
 description: "Spotirust Android uygulaması"
 publish_to: 'none'
-version: 0.8.2+2
+version: 0.8.2+3
 
 environment:
   sdk: ^3.14.4
