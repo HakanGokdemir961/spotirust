@@ -166,6 +166,8 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 
 ## Kararlar
 
+- [Kod] 26 Aralık 2026. Android Auto medya tarayıcısı ve statik radyo widget’ı ayrı çalışır. Deneme iş akışı farklı paket adı kullanır. Asıl imza olmadan spotirust.apk değiştirilmez.
+
 - **Geliştirme sırası.** (Arda, 25 Aralık 2026) Arda notlardaki işlere başlanmasını istedi. Önce masaüstü temaları (yapıldı), sonra şarkı sözleri (yapıldı), ardından mobil işler. Arda aynı gün Jam için de "yayınla" dedi.
 - **Jam, Spotirust üzerinden yapılacak.** (Arda, 24 Aralık 2026) Arda'ya göre Spotify'ın kendi Jam'i zaten düzgün çalışmıyor, ona dayanılmayacak.
   - Arada kendi küçük sunucumuz var: Cloudflare Workers, `jam-sunucu`. Yalnızca şarkı ve konum bilgisini iletir.

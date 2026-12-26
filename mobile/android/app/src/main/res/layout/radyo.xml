@@ -1,0 +1,18 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/kutu" android:layout_width="match_parent" android:layout_height="match_parent">
+    <ImageView android:id="@+id/gorsel" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:scaleType="fitXY" android:contentDescription="Spotirust"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal">
+        <TextView android:id="@+id/degistir" android:layout_width="0dp" android:layout_weight="20"
+            android:layout_height="match_parent" android:contentDescription="Çal veya duraklat"/>
+        <TextView android:layout_width="0dp" android:layout_weight="60" android:layout_height="match_parent"/>
+        <LinearLayout android:orientation="vertical" android:layout_weight="20"
+            android:layout_width="0dp" android:layout_height="match_parent">
+            <TextView android:id="@+id/ileri" android:layout_width="match_parent" android:layout_height="0dp"
+                android:layout_weight="1" android:contentDescription="Sonraki"/>
+            <TextView android:id="@+id/geri" android:layout_width="match_parent" android:layout_height="0dp"
+                android:layout_weight="1" android:contentDescription="Önceki"/>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

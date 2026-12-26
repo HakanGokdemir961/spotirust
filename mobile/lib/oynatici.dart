@@ -37,6 +37,7 @@ class Oynatici extends ChangeNotifier {
     this.cihazBekle = const Duration(milliseconds: 700),
   }) : yerel = yerel ?? Yerel() {
     this.yerel.komut = _bildirimden;
+    this.yerel.katalog = katalog;
   }
 
   final Spotify spotify;
@@ -53,6 +54,19 @@ class Oynatici extends ChangeNotifier {
 
   Calan? calan;
   bool hazir = false;
+  final _baslangic = Completer<void>();
+  bool _arac = false;
+  Gorunum radyo = Gorunum.yunuslar;
+  int en = 0, boy = 0;
+
+  Future<void> panelSec(Gorunum g, int x, int y) async {
+    radyo = g;
+    en = x;
+    boy = y;
+    notifyListeners();
+    await yerel.panel(g.name, g.vurgu, x, y);
+    await spotify.kasa.yaz('aracPanel', '${g.name} $x $y');
+  }
   bool bagli = false;
   bool giriyor = false;
   Tema tema = const Tema();
@@ -73,11 +87,18 @@ class Oynatici extends ChangeNotifier {
         await spotify.kasa.oku('gorunum'),
         await spotify.kasa.oku('renkler'),
       );
+      final ayar = (await spotify.kasa.oku('aracPanel'))?.split(' ');
+      if (ayar != null && ayar.length == 3) {
+        radyo = Tema.oku(ayar.first, null).gorunum;
+        en = int.tryParse(ayar[1]) ?? 0;
+        boy = int.tryParse(ayar[2]) ?? 0;
+      }
       bildirimAcik = await spotify.kasa.oku('bildirim') != 'kapali';
     } on Exception {
       bagli = false;
     }
     hazir = true;
+    if (!_baslangic.isCompleted) _baslangic.complete();
     notifyListeners();
     if (bagli) unawaited(yenile());
     unawaited(guncelleme.basla());
@@ -138,6 +159,7 @@ class Oynatici extends ChangeNotifier {
   /// Bildirimi, gösterdiği bir şey değiştiyse yeniler.
   void _bildir() {
     final c = calan;
+    unawaited(yerel.aracDurum(c));
     if (c == null || !bildirimAcik) {
       if (_bildirimVar) unawaited(yerel.bildirimiKapat());
       _bildirimVar = false;
@@ -160,10 +182,69 @@ class Oynatici extends ChangeNotifier {
     unawaited(yerel.bildir(c));
   }
 
-  void _bildirimden(String ad, Duration konum) {
+  Future<List<Map<String, Object>>> katalog(String id) async {
+    await _baslangic.future;
+    if (!bagli) return [];
+    final parca = id.split(':');
+    final bas = parca.length == 2 ? int.tryParse(parca.last) ?? -1 : 0;
+    if (bas < 0 || bas > 10000) return [];
+    try {
+      final sayfa = switch (parca.first) {
+        'liste' => await spotify.listeler(bas),
+        'begen' => await spotify.begenilenler(bas),
+        'son' => Sayfa(await spotify.sonCalinanlar(), null),
+        _ => const Sayfa([], null),
+      };
+      return [
+        for (final s in sayfa.ogeler)
+          if (s.calinir) {'uri': s.uri, 'ad': s.ad, 'alt': s.alt},
+        if (sayfa.sonraki != null)
+          {'uri': '${parca.first}:${sayfa.sonraki}', 'ad': 'Devamı', 'klasor': true},
+      ];
+    } on Hata {
+      return [];
+    }
+  }
+
+  void _bildirimden(String ad, Duration konum) async {
+    if (!hazir) await _baslangic.future;
+    if (ad == 'aracAc' || ad == 'aracKapat') {
+      _arac = ad == 'aracAc';
+      if (_arac) {
+        unawaited(yerel.aracDurum(calan));
+        unawaited(yenile());
+      } else if (!_calis) {
+        _saat?.cancel();
+      }
+      return;
+    }
+    if (!bagli) return;
+    if (ad.startsWith('spotify:')) {
+      final p = ad.split(':');
+      if (p.length == 3) {
+        await cal(Oge(tur: p[1] == 'track' ? Tur.sarki : Tur.liste, id: p.last, ad: ''));
+      }
+      return;
+    }
+    if (ad.startsWith('ara:')) {
+      try {
+        final s = (await spotify.ara(ad.substring(4), Tur.sarki, 0)).ogeler;
+        if (s.isNotEmpty) await cal(s.first);
+      } on Hata catch (e) {
+        soyle(e.mesaj);
+      }
+      return;
+    }
+    if (ad == 'degistir') {
+      await yenile();
+      await calDuraklat();
+      return;
+    }
     unawaited(switch (ad) {
       'cal' => surdur(),
       'duraklat' => duraklat(),
+      'karistir' => karistir(),
+      'tekrar' => tekrarla(),
       'ileri' => ileri(),
       'geri' => geri(),
       'konum' => konumaGit(konum),
@@ -174,7 +255,7 @@ class Oynatici extends ChangeNotifier {
   DateTime _durdu = DateTime.now();
 
   /// Arka planda yalnızca bildirim veya Jam açıkken istek gönderilir.
-  bool get _calis => bagli && (_gorunur || _bildirimVar || jam.acik);
+  bool get _calis => bagli && (_arac || _gorunur || _bildirimVar || jam.acik);
 
   void gorunurluk(bool gorunur) {
     _gorunur = gorunur;

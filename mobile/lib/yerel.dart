@@ -27,9 +27,12 @@ class Yerel {
   /// Bildirimdeki tuşlar.
   void Function(String ad, Duration konum)? komut;
 
+  Future<List<Map<String, Object>>> Function(String)? katalog;
+
   Yerel() {
     _kanal.setMethodCallHandler((c) async {
-      if (c.method != 'komut') return;
+      if (c.method == 'katalog') return katalog?.call(c.arguments as String);
+      if (c.method != 'komut') return null;
       final m = c.arguments as Map;
       komut?.call(
         m['ad'] as String,
@@ -69,14 +72,21 @@ class Yerel {
   Future<bool> cal(String uri) async =>
       await _sor<bool>('cal', {'uri': uri}) ?? false;
 
-  Future<void> bildir(Calan c) => _sor<bool>('bildirim', {
+  Future<void> panel(String tema, int renk, int en, int boy) =>
+      _sor<void>('panel', {'tema': tema, 'renk': renk, 'en': en, 'boy': boy});
+
+  Future<void> aracDurum(Calan? c) =>
+      _sor<void>('aracDurum', c == null ? null : _veri(c));
+
+  Future<void> bildir(Calan c) => _sor<bool>('bildirim', _veri(c));
+  Map<String, Object?> _veri(Calan c) => {
     'ad': c.sarki.ad,
     'alt': c.sarki.alt,
     'kapak': c.sarki.kapak,
     'caliyor': c.caliyor,
     'konum': c.simdi().inMilliseconds,
     'sure': c.sarki.sure.inMilliseconds,
-  });
+  };
   Future<void> bildirimiKapat() => _sor<void>('bildirimiKapat');
 
   /// Kurulu sürümün adı ve APK dosyasının SHA-256 özeti.

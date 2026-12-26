@@ -1,6 +1,6 @@
 package com.spotirust.spotirust_mobile
 
-import android.app.Activity
+
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -28,7 +28,7 @@ object Uzaktan {
 
     /** [sor] yalnızca kullanıcı istediğinde Spotify'ın izin ekranını gösterir. */
     fun baglan(
-        etkinlik: Activity,
+        etkinlik: Context,
         kimlik: String,
         donus: String,
         sor: Boolean,

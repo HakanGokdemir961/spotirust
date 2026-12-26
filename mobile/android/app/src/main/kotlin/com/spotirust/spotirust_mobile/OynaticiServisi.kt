@@ -4,7 +4,11 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
+import android.service.media.MediaBrowserService
+import android.media.MediaDescription
+import android.media.browse.MediaBrowser.MediaItem
+import android.os.Bundle
+import io.flutter.plugin.common.MethodChannel
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -16,7 +20,7 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
-import android.os.IBinder
+
 import android.os.Looper
 import android.os.SystemClock
 import java.net.HttpURLConnection
@@ -27,7 +31,7 @@ import kotlin.concurrent.thread
  * Bildirimdeki oynatıcı. Sesi Spotify çaldığı için burada yalnızca bilgi ve
  * tuşlar vardır. Durumu Dart tarafı bildirir, tuşlar oraya iletilir.
  */
-class OynaticiServisi : Service() {
+class OynaticiServisi : MediaBrowserService() {
     private class Durum(m: Map<String, Any?>) {
         val ad = m["ad"] as? String ?: ""
         val alt = m["alt"] as? String ?: ""
@@ -42,19 +46,26 @@ class OynaticiServisi : Service() {
         private const val KANAL = "oynatici"
         private const val NO = 1
         private const val KOMUT = "komut"
-        var dinleyici: ((String, Long) -> Unit)? = null
+        private val izin = java.util.UUID.randomUUID().toString()
+
+        fun aracDurum(veri: Map<String, Any?>?) {
+            ornek?.let {
+                it.arac = veri?.let(::Durum)
+                it.yenile()
+            }
+        }
         private var ornek: OynaticiServisi? = null
         private var son: Durum? = null
 
         /** Android servisi yalnızca uygulama ekrandayken başlatmaya izin verir. */
         fun goster(baglam: Context, veri: Map<String, Any?>): Boolean {
             son = Durum(veri)
-            ornek?.let {
+            ornek?.takeIf { it.basladi }?.let {
                 it.yenile()
                 return true
             }
             return try {
-                val istek = Intent(baglam, OynaticiServisi::class.java)
+                val istek = Intent(baglam, OynaticiServisi::class.java).putExtra("izin", izin)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     baglam.startForegroundService(istek)
                 } else {
@@ -69,6 +80,11 @@ class OynaticiServisi : Service() {
         fun kapat(baglam: Context) {
             // Servis açılırken durdurulursa Android hata verir, o zaman kendisi kapanır.
             son = null
+            ornek?.apply {
+                basladi = false
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                yenile()
+            }
             if (ornek != null) baglam.stopService(Intent(baglam, OynaticiServisi::class.java))
         }
     }
@@ -78,7 +94,63 @@ class OynaticiServisi : Service() {
     private var kapakAdresi = ""
     private var kapak: Bitmap? = null
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    private var basladi = false
+    private var arac: Durum? = null
+    private var bagli = false
+
+    override fun onGetRoot(ad: String, uid: Int, ipucu: Bundle?): BrowserRoot? {
+        if (uid != applicationInfo.uid && ad !in setOf(
+                "com.google.android.projection.gearhead",
+                "com.google.android.googlequicksearchbox",
+            )) return null
+        Motor.al(this)
+        bagli = true
+        Motor.komut("aracAc")
+        return BrowserRoot("ana", null)
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (bagli) Motor.komut("aracKapat")
+        bagli = false
+        arac = null
+        yenile()
+        return super.onUnbind(intent)
+    }
+
+    override fun onLoadChildren(id: String, sonuc: Result<MutableList<MediaItem>>) {
+        fun oge(kod: String, ad: String, alt: String = "", klasor: Boolean = false) =
+            MediaItem(MediaDescription.Builder().setMediaId(kod).setTitle(ad)
+                .setSubtitle(alt).build(),
+                if (klasor) MediaItem.FLAG_BROWSABLE else MediaItem.FLAG_PLAYABLE)
+        if (id == "ana") {
+            sonuc.sendResult(mutableListOf(
+                oge("devam", "Dinlemeye devam et"),
+                oge("liste", "Çalma listeleri", klasor = true),
+                oge("son", "Son dinlenenler", klasor = true),
+                oge("begen", "Beğenilenler", klasor = true),
+            ))
+            return
+        }
+        sonuc.detach()
+        var bitti = false
+        fun bitir(veri: Any?) {
+            if (bitti) return
+            bitti = true
+            val liste = mutableListOf<MediaItem>()
+            for (item in (veri as? List<*>).orEmpty()) {
+                val m = item as? Map<*, *> ?: continue
+                liste.add(oge(m["uri"] as? String ?: continue, m["ad"] as? String ?: continue,
+                    m["alt"] as? String ?: "", m["klasor"] == true))
+            }
+            sonuc.sendResult(liste)
+        }
+        ana.postDelayed({ bitir(null) }, 9500)
+        Motor.kanal.invokeMethod("katalog", id, object : MethodChannel.Result {
+            override fun success(result: Any?) = bitir(result)
+            override fun error(code: String, message: String?, details: Any?) = bitir(null)
+            override fun notImplemented() = bitir(null)
+        })
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -93,28 +165,42 @@ class OynaticiServisi : Service() {
         }
         oturum = MediaSession(this, "Spotirust")
         oturum.setCallback(object : MediaSession.Callback() {
+            override fun onPlayFromMediaId(id: String?, extras: Bundle?) {
+                if (id == "devam") ilet("cal")
+                else if (id != null && Regex("spotify:(track|playlist):[a-zA-Z0-9]{22}").matches(id)) ilet(id)
+            }
+            override fun onPlayFromSearch(query: String?, extras: Bundle?) {
+                ilet(if (query.isNullOrBlank()) "cal" else "ara:" + query.take(150))
+            }
+            override fun onStop() = ilet("duraklat")
             override fun onPlay() = ilet("cal")
             override fun onPause() = ilet("duraklat")
             override fun onSkipToNext() = ilet("ileri")
             override fun onSkipToPrevious() = ilet("geri")
             override fun onSeekTo(konum: Long) = ilet("konum", konum)
         }, ana)
-        oturum.isActive = true
+        sessionToken = oturum.sessionToken
+        yenile()
     }
 
     private fun ilet(komut: String, konum: Long = 0) {
-        dinleyici?.invoke(komut, konum) ?: stopSelf()
+        Motor.al(this)
+        Motor.komut(komut, konum)
     }
 
     override fun onStartCommand(istek: Intent?, bayrak: Int, no: Int): Int {
+        if (istek?.getStringExtra("izin") != izin) {
+            if (!basladi) stopSelf(no)
+            return START_NOT_STICKY
+        }
+        basladi = true
         yenile()
-        istek?.getStringExtra(KOMUT)?.let { ilet(it) }
+        istek.getStringExtra(KOMUT)?.let { ilet(it) }
         if (son == null) stopSelf()
         return START_NOT_STICKY
     }
 
-    /** Uygulama son kullanılanlardan atılınca tuşları karşılayacak kimse kalmaz. */
-    override fun onTaskRemoved(istek: Intent?) = stopSelf()
+    override fun onTaskRemoved(istek: Intent?) = kapat(this)
 
     override fun onDestroy() {
         ornek = null
@@ -123,7 +209,8 @@ class OynaticiServisi : Service() {
     }
 
     private fun yenile() {
-        val d = son
+        val d = if (bagli) arac ?: son else son
+        oturum.isActive = bagli || d != null
         oturum.setMetadata(
             MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, d?.ad ?: "Spotirust")
@@ -138,7 +225,8 @@ class OynaticiServisi : Service() {
         oturum.setPlaybackState(
             PlaybackState.Builder()
                 .setActions(
-                    PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
+                    PlaybackState.ACTION_PLAY_FROM_MEDIA_ID or PlaybackState.ACTION_PLAY_FROM_SEARCH or
+                        PlaybackState.ACTION_STOP or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
                         PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or
                         PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO,
                 )
@@ -150,19 +238,20 @@ class OynaticiServisi : Service() {
                 )
                 .build(),
         )
+        if (d != null && d.kapak != kapakAdresi) kapagiAl(d.kapak)
+        if (!basladi) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NO, bildirim(d), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         } else {
             startForeground(NO, bildirim(d))
         }
-        if (d != null && d.kapak != kapakAdresi) kapagiAl(d.kapak)
     }
 
     private fun tus(simge: Int, ad: String, komut: String): Notification.Action {
         val istek = PendingIntent.getService(
             this,
             komut.hashCode(),
-            Intent(this, OynaticiServisi::class.java).putExtra(KOMUT, komut).setAction(komut),
+            Intent(this, OynaticiServisi::class.java).putExtra("izin", izin).putExtra(KOMUT, komut).setAction(komut),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return Notification.Action.Builder(Icon.createWithResource(this, simge), ad, istek).build()
