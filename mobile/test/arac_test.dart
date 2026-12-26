@@ -24,7 +24,7 @@ void main() {
     expect(panelOrani('99999', '1'), isNull);
   });
   test('Panel ayarları ve araç kataloğu', () async {
-    final kasa = Bellek();
+    final kasa = Bellek({'guncelleme': 'kapali'});
     Oynatici ac() => Oynatici(AracSpotify(kasa), yerel: SahteYerel(), spotifyAc: () async => false);
     final ilk = ac();
     await ilk.basla();

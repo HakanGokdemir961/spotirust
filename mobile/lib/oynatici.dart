@@ -206,7 +206,7 @@ class Oynatici extends ChangeNotifier {
     }
   }
 
-  void _bildirimden(String ad, Duration konum) async {
+  Future<void> _bildirimden(String ad, Duration konum) async {
     if (!hazir) await _baslangic.future;
     if (ad == 'aracAc' || ad == 'aracKapat') {
       _arac = ad == 'aracAc';

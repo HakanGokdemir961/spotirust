@@ -113,6 +113,58 @@ class Radyo : AppWidgetProvider() {
             val goruntu = Bitmap.createBitmap(piksel, 424, 106, Bitmap.Config.ARGB_8888)
             tuval.drawBitmap(goruntu, null, Rect(116, 12, 501, 119), f)
         }
+        if (tema != "yunuslar") {
+            // Sabit LCD süsleri başlık ve sanatçı metninin arkasında kalır.
+            val silik = (vurgu and 0xffffff) or 0x46000000
+            f.color = silik
+            f.strokeWidth = 2f
+            when (tema) {
+                "retrowave" -> {
+                    tuval.drawCircle(415f, 57f, 42f, f)
+                    for (i in 0..8) {
+                        tuval.drawLine(415f, 86f, 310f + i*24, 148f, f)
+                        kutu(370, 47 + i*6, 91, 2, 0xff03121e.toInt())
+                    }
+                }
+                "orumcek" -> {
+                    f.style = Paint.Style.STROKE
+                    for (i in 1..4) tuval.drawCircle(419f, 72f, 15f*i, f)
+                    for (i in 0..7) {
+                        tuval.drawLine(419f, 72f, 419f, 13f, f)
+                        tuval.rotate(45f, 419f, 72f)
+                    }
+                    f.style = Paint.Style.FILL
+                }
+                "jdm" -> {
+                    f.style = Paint.Style.STROKE
+                    f.strokeWidth = 7f
+                    tuval.drawArc(354f, 23f, 478f, 147f, 150f, 240f, false, f)
+                    tuval.drawLine(416f, 85f, 450f, 46f, f)
+                    f.style = Paint.Style.FILL
+                }
+                "piksel" -> {
+                    for (i in 0..17) {
+                        val h = (i*i % 7 + 1)*8
+                        tuval.drawRect(327f + i*9, 114f-h, 335f + i*9, 114f, f)
+                    }
+                    tuval.drawRect(394f, 26f, 418f, 50f, f)
+                }
+                "gotik" -> {
+                    f.style = Paint.Style.STROKE
+                    for (i in 0..7) {
+                        tuval.drawOval(402f, 15f, 428f, 72f, f)
+                        tuval.rotate(45f, 415f, 72f)
+                    }
+                    f.style = Paint.Style.FILL
+                }
+                "winamp" -> for (i in 0..19) {
+                    for (j in 0..((i*7 + i*i) % 15)) {
+                        tuval.drawRect(329f + i*8, 111f - j*6, 335f + i*8, 115f - j*6, f)
+                    }
+                }
+                else -> for (i in 0..6) tuval.drawCircle(422f, 76f, 8f*i, f)
+            }
+        }
         yazi("SPOTIRUST", 17, 24, 14, 92, Color.WHITE)
         for ((r, renk) in listOf(43 to metal, 40 to vurgu, 36 to Color.BLACK, 31 to metal)) {
             f.color = renk

@@ -38,6 +38,7 @@ class Yerel {
         m['ad'] as String,
         Duration(milliseconds: (m['konum'] as num).toInt()),
       );
+      return null;
     });
   }
 

@@ -105,6 +105,7 @@ class OynaticiServisi : MediaBrowserService() {
             )) return null
         Motor.al(this)
         bagli = true
+        yenile()
         Motor.komut("aracAc")
         return BrowserRoot("ana", null)
     }

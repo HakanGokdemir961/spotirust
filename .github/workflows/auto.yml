@@ -26,6 +26,10 @@ jobs:
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - run: flutter test
       - run: flutter build apk --release --target-platform android-arm,android-arm64 --dart-define=SPOTIRUST_CLIENT_ID="$CLIENT_ID"
+      - name: APK imzasını doğrula
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk
       - uses: actions/upload-artifact@v4
         with:
           name: spotirust-auto

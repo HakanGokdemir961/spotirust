@@ -82,7 +82,7 @@ class _AracAyariState extends State<AracAyari> {
           'İki değer gir. En / boy 0,5 ile 6 arasında olmalı.' :
           'Oran ${oran.toStringAsFixed(2)} ∶ 1 • Düğmelerin sığması için boyut sınırlanabilir.'),
         const SizedBox(height: 22),
-        const Text('Panel rengi', style: TextStyle(fontWeight: FontWeight.bold)),
+        const Text('Panel teması', style: TextStyle(fontWeight: FontWeight.bold)),
         Wrap(spacing: 6, children: [
           for (final g in Gorunum.values)
             ChoiceChip(
