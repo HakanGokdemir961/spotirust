@@ -291,6 +291,7 @@ struct App {
     artist_profiles: std::collections::HashMap<(String, String), Option<Item>>,
     similar: similar::Similar,
     follow: follow::Follow,
+    leftover: follow::Leftover,
     lyrics: lyrics::Lyrics,
     artist_pending: bool,
     artist_retry: std::collections::HashMap<(String, String), Instant>,
@@ -379,6 +380,7 @@ impl App {
             artist_profiles: Default::default(),
             similar: Default::default(),
             follow: Default::default(),
+            leftover: follow::Leftover::load(),
             lyrics: Default::default(),
             artist_pending: false,
             artist_retry: Default::default(),
@@ -820,8 +822,8 @@ impl App {
             dirty = true;
             match event {
                 Event::Queue(..) if self.offline.active() => continue,
-                Event::Queue(mut items, own) => {
-                    self.follow_queue(&mut items, own);
+                Event::Queue(mut items, own, queued) => {
+                    self.follow_queue(&mut items, own, &queued);
                     self.queue.update(items)
                 }
                 Event::Queued if self.follow.quiet() => {}
