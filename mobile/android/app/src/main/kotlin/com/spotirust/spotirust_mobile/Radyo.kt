@@ -21,10 +21,13 @@ class Radyo : AppWidgetProvider() {
         private var caliyor = false
         private fun tercihler(c: Context) = c.getSharedPreferences("radyo", Context.MODE_PRIVATE)
 
+        fun yunuslar(c: Context) = tercihler(c).getString("tema", "yunuslar") == "yunuslar"
+
         fun ayarla(c: Context, m: Map<String, Any>) {
             tercihler(c).edit().putInt("en", m["en"] as Int).putInt("boy", m["boy"] as Int)
                 .putString("tema", m["tema"] as String).putInt("renk", m["renk"] as Int).apply()
             yenile(c)
+            OynaticiServisi.temaDegisti()
         }
 
         fun durum(c: Context, m: Map<String, Any?>?) {

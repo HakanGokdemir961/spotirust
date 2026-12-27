@@ -48,6 +48,13 @@ class OynaticiServisi : MediaBrowserService() {
         private const val KOMUT = "komut"
         private val izin = java.util.UUID.randomUUID().toString()
 
+        fun temaDegisti() {
+            ornek?.let {
+                it.yenile()
+                it.notifyChildrenChanged("ana")
+            }
+        }
+
         fun aracDurum(veri: Map<String, Any?>?) {
             ornek?.let {
                 it.arac = veri?.let(::Durum)
@@ -94,6 +101,13 @@ class OynaticiServisi : MediaBrowserService() {
     private var kapakAdresi = ""
     private var kapak: Bitmap? = null
 
+    private val radyoUri by lazy {
+        android.net.Uri.parse("android.resource://$packageName/drawable/yunuslar_kapak")
+    }
+    private val radyoKapak by lazy {
+        BitmapFactory.decodeResource(resources, R.drawable.yunuslar_kapak)
+    }
+
     private var basladi = false
     private var arac: Durum? = null
     private var bagli = false
@@ -121,11 +135,13 @@ class OynaticiServisi : MediaBrowserService() {
     override fun onLoadChildren(id: String, sonuc: Result<MutableList<MediaItem>>) {
         fun oge(kod: String, ad: String, alt: String = "", klasor: Boolean = false) =
             MediaItem(MediaDescription.Builder().setMediaId(kod).setTitle(ad)
-                .setSubtitle(alt).build(),
+                .setSubtitle(alt).apply {
+                    if (kod == "devam" && Radyo.yunuslar(this@OynaticiServisi)) setIconUri(radyoUri)
+                }.build(),
                 if (klasor) MediaItem.FLAG_BROWSABLE else MediaItem.FLAG_PLAYABLE)
         if (id == "ana") {
             sonuc.sendResult(mutableListOf(
-                oge("devam", "Dinlemeye devam et"),
+                oge("devam", "Dinlemeye devam et", if (Radyo.yunuslar(this)) "Spotirust • Yunuslar" else "Spotirust"),
                 oge("liste", "Çalma listeleri", klasor = true),
                 oge("son", "Son dinlenenler", klasor = true),
                 oge("begen", "Beğenilenler", klasor = true),
@@ -212,15 +228,22 @@ class OynaticiServisi : MediaBrowserService() {
     private fun yenile() {
         val d = if (bagli) arac ?: son else son
         oturum.isActive = bagli || d != null
+        val yunuslar = bagli && Radyo.yunuslar(this)
         oturum.setMetadata(
             MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, d?.ad ?: "Spotirust")
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, d?.alt ?: "")
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, d?.alt ?: if (yunuslar) "Yunuslar" else "")
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, d?.sure ?: 0)
-                .putBitmap(
-                    MediaMetadata.METADATA_KEY_ALBUM_ART,
-                    kapak.takeIf { d != null && d.kapak == kapakAdresi },
-                )
+                .apply {
+                    if (yunuslar) {
+                        putString(MediaMetadata.METADATA_KEY_ART_URI, radyoUri.toString())
+                        putString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI, radyoUri.toString())
+                        putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, radyoKapak)
+                    } else {
+                        putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART,
+                            kapak.takeIf { d != null && d.kapak == kapakAdresi })
+                    }
+                }
                 .build(),
         )
         oturum.setPlaybackState(

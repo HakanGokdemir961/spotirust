@@ -210,6 +210,8 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 
 ## Kararlar
 
+- [Kod] 27 Aralık 2026. Android Auto bağlıyken Yunuslar teması oturumun statik medya görseline ve devam et satırına uygulanıyor. Widget bağlantısı gerekmiyor. Ayrı deneme paketi com.spotirust.mobile.yunuslar.
+
 - [Kod] 26 Aralık 2026. Android Auto medya tarayıcısı ve statik radyo widget’ı ayrı çalışır. Deneme iş akışı farklı paket adı kullanır. Asıl imza olmadan spotirust.apk değiştirilmez.
 
 - **Geliştirme sırası.** (Arda, 25 Aralık 2026) Arda notlardaki işlere başlanmasını istedi. Önce masaüstü temaları (yapıldı), sonra şarkı sözleri (yapıldı), ardından mobil işler. Arda aynı gün Jam için de "yayınla" dedi.

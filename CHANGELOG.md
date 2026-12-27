@@ -19,6 +19,8 @@
 
 ## Android Auto denemesi
 
+- Yunuslar teması Android Auto’da statik oynatıcı kapağı olarak da gösterilir. Diğer temalarda albüm kapağı korunur.
+
 - Android Auto medya kataloğu, oynatma kontrolleri ve widget destekleyen ekranlar için sabit radyo paneli eklendi. Ayarlar → Araç görseli bölümünde oran ve renk seçilebilir.
 
 ## v0.8.2

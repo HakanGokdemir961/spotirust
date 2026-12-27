@@ -26,10 +26,10 @@ android {
         applicationId = "com.spotirust.mobile"
         val deneme = System.getenv("SPOTIRUST_AUTO_PREVIEW") == "true"
         if (deneme) {
-            applicationIdSuffix = ".auto"
+            applicationIdSuffix = ".yunuslar"
             versionNameSuffix = "-auto"
         }
-        manifestPlaceholders["uygulamaAdi"] = if (deneme) "Spotirust Auto" else "Spotirust"
+        manifestPlaceholders["uygulamaAdi"] = if (deneme) "Spotirust Yunuslar" else "Spotirust"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -76,6 +76,8 @@ kotlin {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
+
+apply(from = "yunuslar.gradle")
 
 flutter {
     source = "../.."

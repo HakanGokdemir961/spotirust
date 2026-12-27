@@ -64,7 +64,7 @@ Android uygulaması (Flutter gerekir, `mobile` içinde):
 | `src/ui/seek.rs` | İlerleme çubuğunu sürükleme |
 | `src/ui/lyrics.rs` | Şarkı sözleri ekranı (LRCLIB) |
 | `src/ui/jam.rs`, `jam-sunucu/` | Jam istemcisi ve sunucusu |
-| `mobile/` | Flutter ile Android uygulaması. Android Auto için OynaticiServisi.kt, araç paneli için Radyo.kt ve lib/arac.dart. Kotlin tarafı bildirimi, arka plan bağlantısını ve kurulumu yapar (`lib/yerel.dart`) |
+| `mobile/` | Flutter ile Android uygulaması. Android Auto için OynaticiServisi.kt, statik radyo kapağı için mobile/android/app/yunuslar.gradle, araç paneli için Radyo.kt ve lib/arac.dart. Kotlin tarafı bildirimi, arka plan bağlantısını ve kurulumu yapar (`lib/yerel.dart`) |
 | `src/draw.rs`, `src/theme.rs` | Çizim katmanı ve tema |
 
 Arayüz ayrıntıları `src/ui/README.md` içindedir.

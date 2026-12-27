@@ -61,7 +61,7 @@ class _AracAyariState extends State<AracAyari> {
     return Scaffold(
       appBar: AppBar(title: const Text('Araç görseli')),
       body: ListView(padding: const EdgeInsets.all(20), children: [
-        const Text('Radyo paneli yalnızca widget destekleyen ekranlarda görünür. Android Auto medya ekranının boyutunu araç belirler.'),
+        const Text('Android Auto’da Yunuslar, oynatıcı kapağını değiştirir. Diğer temalarda albüm kapağı görünür. En ve boy yalnızca ayrı radyo widget’ına uygulanır.'),
         const SizedBox(height: 18),
         const Text('En ve boy', style: TextStyle(fontWeight: FontWeight.bold)),
         Wrap(spacing: 6, children: [
@@ -92,7 +92,7 @@ class _AracAyariState extends State<AracAyari> {
               onSelected: (_) => setState(() => tema = g),
             ),
         ]),
-        const Text('Yunuslar seçildiğinde masaüstü animasyonundan sabit bir kare kullanılır.'),
+        const Text('Yunuslar kapağı sabittir. Android Auto düğmelerin yerleşimini belirler.'),
         const SizedBox(height: 20),
         FilledButton(onPressed: kayit || (!otomatik && oran == null) ? null : kaydet, child: const Text('Kaydet')),
       ]),
