@@ -1,5 +1,22 @@
 # Sürüm notları
 
+## v0.8.3
+
+### Dinleme
+
+- İlerleme çubuğunu tutup sürükleyince çubuk ve süre fareyle birlikte ilerler, şarkı bırakınca oraya atlar. Fareyi çubuğun dışında bıraksan da olur. Ana pencerede ve bütün mini oynatıcılarda çalışır.
+- Soloist'te yeni bir şey açınca, önceki dinlemeden sırada kalan ve Spotirust'ın kendi eklediği öneriler atlanır. Senin eklediğin şarkılara dokunulmaz.
+
+### Çalma listeleri
+
+- **Çalma listelerim** bölümünde yalnızca kendi yaptığın ve kaydettiğin listeler görünür. Yalnızca dinlediğin listeler ana sayfadaki **Son dinlediğin listeler** bölümünde kalır.
+
+### Temalar
+
+- **Gotik:** Vitray pencereler yeniden çizildi.
+- **JDM:** Araba ana ekranda, mini oynatıcıda ve ilerleme çubuğunda yeniden çizildi.
+- **Örümcek:** İlerleme çubuğundaki ağ atan kol yeniden çizildi.
+
 ## Android Auto denemesi
 
 - Android Auto medya kataloğu, oynatma kontrolleri ve widget destekleyen ekranlar için sabit radyo paneli eklendi. Ayarlar → Araç görseli bölümünde oran ve renk seçilebilir.

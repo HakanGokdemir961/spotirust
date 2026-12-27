@@ -96,11 +96,12 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
   - [Kod] `src/theme.rs` `MiniTheme` içine üç yeni tür eklenir, mini çizimler `src/ui/radio/` altında ayrı dosya olur. Ayarlar'daki iki tema sekmesi, **Temaları eşle** ve ayarın kaydedilip okunması da kontrol edilmeli.
   - Okunabilirlik önce gelir: şarkı adları süslü veya piksel yazı tipiyle okunmaz hale gelmesin, Türkçe harfler çıksın. Karakterler ve çizimler özgün olsun.
   - Bütün temaları mobile aktarma işi bu üçünü de kapsar.
-- [ ] Gotik temasındaki vitray pencereler iyileştirilsin. (Arda, 27 Aralık 2026)
+- [x] Gotik temasındaki vitray pencereler iyileştirilsin. (Arda, 27 Aralık 2026)
   - Sorun: Şapel camı desenleri Paint'te çizilmiş gibi, ucuz duruyor.
   - [Kod] `src/ui/radio/gothic.rs` içinde `window`, `rosette` ve `arch`. Her pencere iki kemer, düz renkli yatay bantlar, ortalarında birer eşkenar dörtgen ve üstte altı yapraklı gülden oluşuyor.
   - [Tahmin] Çözüm yönü: Düz bantlar yerine küçük ve düzensiz cam parçaları, ince kurşun çizgiler, parça içinde ton farkı, arkadan vuran ışık ve taş çerçevede derinlik.
-- [ ] JDM temasındaki araba, en azından yandan, gerçekten 350Z gibi dursun. (Arda, 27 Aralık 2026)
+  - 27 Aralık 2026: Yapıldı, Codex çizdi. Arda'nın onayı bekleniyor. Hata ayıklama derlemesinde ana sayfanın tam çizimi yaklaşık 22 ms'den 35 ms'ye çıktı. Kaydırmada takılma görülürse pencereler bir kez çizilip bitmap olarak saklanabilir.
+- [x] JDM temasındaki araba, en azından yandan, gerçekten 350Z gibi dursun. (Arda, 27 Aralık 2026)
   - Sorun: Önü basık ve biçimsiz duruyor, 350Z'ye benzemiyor.
   - Arda örnek olarak turuncu bir 350Z'nin tam yandan fotoğrafını verdi. Fotoğraf repoda yok, görünenler:
     - Uzun ama dolgun kaput, ön çamurluğun üstünde belirgin kabarıklık. Burun kısa ve yuvarlak iniyor, sivrilip yere yapışmıyor.
@@ -110,11 +111,13 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
     - Büyük, koyu gri, altı kollu jantlar, ince lastikler, kırmızı fren kaliperleri. Tekerlekler köşelere yakın.
     - Alçak ön ek ve yan etek, gövdeyle aynı turuncu. Ön çamurlukta küçük yuvarlak amblem var, tema kararı gereği marka logosu çizilmesin.
   - [Kod] Araba `src/ui/radio/jdm.rs` içinde `Car::draw` ile çiziliyor. Kaput camdan sonra buruna kadar hızla alçalıyor, basık görüntü oradan geliyor. Jantlar da beş kollu ve açık gri. Manzara ve ilerleme çubuğu (`drift`) aynı çizimi kullanıyor, ikisinde de bakılmalı.
-- [ ] Örümcek temasında, ana oynatıcının ilerleme çubuğundaki Örümcek Adam kolu yeniden çizilsin. (Arda, 27 Aralık 2026)
+  - 27 Aralık 2026: Yapıldı, Codex fotoğrafa bakarak çizdi. İlerleme çubuğundaki küçük arabada ayrıntılar azaltılıyor. Arda'nın onayı bekleniyor.
+- [x] Örümcek temasında, ana oynatıcının ilerleme çubuğundaki Örümcek Adam kolu yeniden çizilsin. (Arda, 27 Aralık 2026)
   - Sorun: Kolun çizimi çok kötü duruyor.
   - [Kod] Kol `src/ui/radio/progress.rs` içinde `ARM`: 28x38 piksellik, düz renkli ve kenarı yumuşatılmamış piksel resim. Çizim çubuğun en fazla 16 piksel üstüne ve 22 piksel altına taşabilir, yer dar.
   - [Tahmin] Çözüm yönü: Ağ atma hareketi (orta ve yüzük parmağı kapalı, diğerleri açık) küçük boyda da okunsun, eldivende ağ çizgileri olsun, ağ bilekten çıksın.
-- [Kod] Bu üç çizimin mobil karşılıkları `mobile/lib/manzaralar.dart` (`_pencere`, araba için `spor`) ve `mobile/lib/ilerleme.dart` (`kol`) içinde. Arda mobili ayrıca söylemedi, masaüstü bitince sorulsun.
+  - 27 Aralık 2026: Yapıldı, Codex çizdi (`spider_arm`, `spider_web`). Arda'nın onayı bekleniyor.
+- [ ] Bu üç çizim mobilde hâlâ eski. [Kod] Mobil karşılıkları `mobile/lib/manzaralar.dart` (`_pencere`, araba için `spor`) ve `mobile/lib/ilerleme.dart` (`kol`) içinde. Arda mobili ayrıca söylemedi, masaüstü bitince sorulsun.
 
 ### Açılış
 
@@ -182,21 +185,27 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
   - Arda müziği Soloist'ten çalıyor, hata bu modda görüldü. Connect ve yerel modda olup olmadığı bilinmiyor.
   - Neden: [Kaynak] Soloist listeden sonra kendi otomatik çalmasına geçiyor. Sıradaki bu şarkılar `source: autoplay` ile işaretli: [belge](https://developer.spotify.com/documentation/soloist/reference/websocket-api). Kapatma ayarı bulunamadı.
   - Karar (Arda): Tekrar açıksa liste başa dönsün, kapalıysa farklı öneriler çalsın. `ui/follow.rs` son şarkıda sıraya kendi bulduğu şarkıları ekliyor. Gerçek Soloist ile denenmesi gerekiyor.
-- [ ] Ana oynatıcıda ilerleme çubuğu tutulup sürüklenirken fareyle birlikte gelmiyor, ancak bırakınca oraya atlıyor. Sürüklerken çubuk da fareyle birlikte ilerlesin. (Arda, 26 Aralık 2026)
+- [x] Ana oynatıcıda ilerleme çubuğu tutulup sürüklenirken fareyle birlikte gelmiyor, ancak bırakınca oraya atlıyor. Sürüklerken çubuk da fareyle birlikte ilerlesin. (Arda, 26 Aralık 2026)
   - Neden: [Kod] `Action::Seek` için sürükleme durumu yok. `src/ui.rs` içinde `WM_LBUTTONDOWN` yalnızca disk (`Jog`), saydamlık ve ses çubuğunu yakalıyor. Sarma `WM_LBUTTONUP` ile `click` içinde bir kez yapılıyor. Fare çubuğun dışında bırakılırsa sarma hiç olmuyor.
   - [Tahmin] Çözüm: Ses çubuğundaki gibi (`src/ui/volume.rs`, `volume.drag`) basınca fare yakalansın, sürüklerken çubuk ve soldaki süre yazısı farenin konumunu göstersin. `Command::Seek` yalnızca bırakınca bir kez gönderilsin, yakalama kaybolursa vazgeçilsin.
   - [Kod] Ana çubuk `src/ui/layout.rs` içinde `radio::progress` ile çiziliyor. Mini oynatıcının çubukları da aynı `Action::Seek` yolunu kullanıyor, düzeltirken bütün temalarda onları da kontrol et.
-- [ ] Yeni bir şarkı açılınca sıranın başında önceki günün şarkıları kalıyor. (Arda, 27 Aralık 2026)
+  - 27 Aralık 2026: Yapıldı, `src/ui/seek.rs`. Bıraktıktan sonra en fazla 3 saniye eski konum bildirimleri yok sayılır, çubuk geri zıplamaz. Gerçek hesapla henüz denenmedi.
+- [ ] (Düzeltildi, gerçek Soloist ile doğrulanacak) Yeni bir şarkı açılınca sıranın başında önceki günün şarkıları kalıyor. (Arda, 27 Aralık 2026)
   - Görülen: Arda akşam kendi listesini dinleyip bilgisayarı kapattı. Ertesi gün Spotirust'ı açıp aramadan bambaşka bir şarkı başlattı. Sırada önce dünkü listeden 2 şarkı, sonra yeni şarkının türünde şarkılar vardı.
   - Beklenen: Yeni şarkı açılınca eski dinlemeden kalan şarkılar sırada olmasın.
   - [Kod] Spotirust sırayı diske yazmıyor, Soloist'ten (`get_queue`) veya Web API'den (`/me/player/queue`) okuyor. Yeni şarkı başlatmak `Follow` durumunu sıfırlıyor ama Spotify'daki sırayı temizlemiyor.
   - [Tahmin] Neden: `src/ui/follow.rs` liste bitmeye yakınken `Enqueue` ile sıraya 3 şarkı (`AHEAD`) ekliyor. Biri çalıp uygulama kapanınca kalan 2'si Spotify'ın sırasında kalmış olabilir. Bu şarkılar listenin kendisinden değil, benzer önerilerden gelir. Arda listeden olduklarını söyledi, o yüzden önce doğrula: kalan şarkılar `Follow` ile mi eklenmiş, elle mi eklenmiş, yoksa Soloist'in eski listesinden mi kalmış?
   - [Tahmin] Kullandığımız komutlar arasında sırayı temizleyen yok. Soloist ve Web API belgelerinde var mı bak. Yoksa eklenen şarkıların kaydı tutulup yeni bir şey açılınca atlanabilir. Kullanıcının elle eklediği şarkılar silinmemeli.
-- [ ] Soldaki "Çalma listelerim" bölümüne yalnızca dinlenen listeler de giriyor ve oradan kaldırılamıyor. (Arda, 27 Aralık 2026)
+  - 27 Aralık 2026: `src/ui/follow.rs` artık sıraya bir seferde 1 şarkı ekliyor. Eklenip çalmamış şarkılar `queued.txt` dosyasında tutuluyor, yeni bir şey açılınca sıraları gelirse bir kez atlanıyor.
+  - [Kaynak] Soloist ve Web API belgelerinde sırayı temizleyen veya sıradan şarkı silen komut yok: [Soloist](https://developer.spotify.com/documentation/soloist/reference/websocket-api), [Web API](https://developer.spotify.com/documentation/web-api/reference/get-queue).
+  - [Tahmin] Kalan şarkıların `Follow` ile eklendiği doğrulanmadı. Soloist'in eski listesinden kaldılarsa bu düzeltme onları kapsamaz. 0.8.3'ten önce sırada kalmış şarkılar da kayıtta olmadığı için atlanmaz.
+- [x] Soldaki "Çalma listelerim" bölümüne yalnızca dinlenen listeler de giriyor ve oradan kaldırılamıyor. (Arda, 27 Aralık 2026)
   - İstenen: Solda yalnızca kullanıcının kendi yaptığı veya kaydettiği listeler olsun. Açıp dinlediği başka listeler (örnek: bir house listesi) yalnızca ana sayfadaki "Son dinlediğin listeler" bölümünde görünsün.
   - Neden: [Kod] İki bölüm de `src/ui.rs` içindeki `Shelf.lists` listesini kullanıyor. Bir liste çalınca oraya ekleniyor, `Reply::PlaylistInfo` da son dinlenenleri ekliyor. Yenilemede `recent` içindekiler (son 8 liste) korunuyor. `recent` oturumla birlikte saklandığı için liste uygulama yeniden açılınca da geliyor.
   - [Tahmin] Kaldırılamama nedeni: `DeleteList` listeyi Spotify kitaplığından siliyor ama bu liste zaten kitaplıkta değil. Yerelden silinse bile Spotify'ın dinleme geçmişinden (`Command::Recent`) geri gelebilir.
   - [Tahmin] Çözüm: Kitaplık (`/me/playlists`) ve son dinlenenlerin bilgileri ayrı listelerde tutulsun. "Son dinlediğin listeler" ikisinden de bulabilsin. Soldaki bölüm, Çalma listeleri sayfası ve "Listeye ekle" menüsü yalnızca kitaplığı kullansın.
+  - 27 Aralık 2026: Yapıldı. `Shelf.lists` yalnızca kitaplık, `Shelf.heard` kitaplıkta olmayan son dinlenenler. Kitaplığın sonraki sayfalarındaki listeler, o sayfa yüklenince solda çıkar.
+  - Kitaplıkta olmayan bir liste açılınca çöp kutusu hâlâ "kitaplığından kaldır" diyor, aslında yalnızca son dinlenenlerden çıkarıyor. Metin değişsin mi, Arda karar verecek.
 
 ## Kararlar
 
