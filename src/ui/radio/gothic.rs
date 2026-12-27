@@ -15,88 +15,354 @@ const VIOLET: u32 = 0x6d3a8c;
 const EMERALD: u32 = 0x2c7a58;
 const MOON: u32 = 0xf1e6cc;
 
-/// Pointed arch: `r` is its bounding box, the sides rise straight below it.
-fn arch(Rect(x, y, w, h): Rect) -> Vec<(f32, f32)> {
-    let (x, y, w, h) = (x as f32, y as f32, w as f32, h as f32);
-    let rise = (w * 0.866).min(h);
-    let spring = y + rise;
-    let curve = |i: i32| {
-        let a = PI / 3. * i as f32 / 8.;
-        (a.cos() * w, a.sin() * w * rise / (w * 0.866))
-    };
-    let mut points = vec![(x, y + h)];
-    points.extend((0..=8).map(|i| {
-        let (dx, dy) = curve(i);
-        (x + w - dx, spring - dy)
-    }));
-    points.extend((0..8).rev().map(|i| {
-        let (dx, dy) = curve(i);
-        (x + dx, spring - dy)
-    }));
+type Point = (f32, f32);
+
+/// Two circular arcs meet at the crown. Short openings use a shallower rise.
+fn arch(Rect(x, y, w, h): Rect) -> Vec<Point> {
+    pointed_arch([x as f32, y as f32, w as f32, h as f32])
+}
+
+fn pointed_arch([x, y, w, h]: [f32; 4]) -> Vec<Point> {
+    let rise = (w * 3_f32.sqrt() / 2.).min(h);
+    let mut points = Vec::with_capacity(27);
+    points.push((x, y + h));
+    for i in 0..=24 {
+        let a = PI / 36. * i.min(24 - i) as f32;
+        let (s, k) = a.sin_cos();
+        let dx = w * (1. - k);
+        let left = if i <= 12 { x + dx } else { x + w - dx };
+        points.push((left, y + rise * (1. - s / (3_f32.sqrt() / 2.))));
+    }
     points.push((x + w, y + h));
     points
 }
+
 fn inset(Rect(x, y, w, h): Rect, d: i32) -> Rect {
     Rect(x + d, y + d * 3 / 2, w - 2 * d, h - d * 3 / 2)
 }
 
-/// Petals around a point, coloured in turn.
-fn rosette(c: &Canvas, (x, y): (f32, f32), r: f32, n: i32, colors: &[u32]) {
-    for i in 0..n {
-        let a = (i as f32 + 0.5) * TAU / n as f32;
-        let half = PI / n as f32 * 0.8;
-        let at = |turn: f32, reach: f32| {
-            let (s, k) = (a + turn).sin_cos();
-            (x + k * r * reach, y + s * r * reach)
-        };
-        let petal = [
-            at(0., 0.36),
-            at(-half, 0.66),
-            at(-half * 0.95, 0.84),
-            at(-half * 0.45, 0.95),
-            at(0., 0.98),
-            at(half * 0.45, 0.95),
-            at(half * 0.95, 0.84),
-            at(half, 0.66),
-        ];
-        c.polygon(&petal, colors[i as usize % colors.len()], 100);
-    }
+const GLASS: [u32; 5] = [SAPPHIRE, BLOOD, AMBER_GLASS, VIOLET, EMERALD];
+
+fn between(a: Point, b: Point, t: f32) -> Point {
+    (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
 }
 
-/// Tracery window: two stained lancets under a small rose.
-fn window(c: &Canvas, r: Rect, turn: usize) {
-    let glass = [SAPPHIRE, BLOOD, AMBER_GLASS, VIOLET, EMERALD];
-    let pick = |i: usize| glass[(i + turn) % glass.len()];
-    c.polygon(&arch(r), EDGE, 100);
-    c.polygon(&arch(inset(r, 2)), STONE, 100);
-    let inner = inset(r, 4);
-    c.polygon(&arch(inner), LEAD, 100);
-    let Rect(x, y, w, h) = inner;
-    let half = w / 2 - 1;
-    let top = y + w * 7 / 10;
-    for (k, left) in [x + 1, x + w - half].into_iter().enumerate() {
-        let pane = Rect(left, top, half - 1, h - (top - y));
-        c.polygon(&arch(pane), pick(k), 100);
-        let start = pane.1 + pane.2 * 9 / 10;
-        let step = (pane.1 + pane.3 - start) / 3;
-        for i in 0..3 {
-            let row = start + i * step;
-            let color = pick(k + 1 + i as usize);
-            c.fill(Rect(left, row, pane.2, 1), LEAD);
-            c.fill(Rect(left, row + 1, pane.2, step - 1), color);
-            let (cx, cy) = (left as f32 + pane.2 as f32 / 2., (row + step / 2) as f32);
-            let (dx, dy) = (pane.2 as f32 * 0.36, step as f32 * 0.36);
-            let gem = [(cx, cy - dy), (cx + dx, cy), (cx, cy + dy), (cx - dx, cy)];
-            c.polygon(&gem, mix(pick(k + 3 + i as usize), 0xffffff, 28), 100);
+/// Leave a narrow seam of the dark backing exposed between adjoining pieces.
+fn glass<const N: usize>(c: &Canvas, mut pane: [Point; N], color: u32, seam: f32) {
+    let (x, y) = pane.iter().fold((0., 0.), |(x, y), p| (x + p.0, y + p.1));
+    let centre = (x / N as f32, y / N as f32);
+    for p in &mut pane {
+        let distance = (p.0 - centre.0).hypot(p.1 - centre.1);
+        *p = between(*p, centre, (seam / distance.max(0.1)).min(0.26));
+    }
+    c.polygon(&pane, color, 100);
+}
+
+/// Blue and ruby at the rim, warmer glass in the lobes and a pale boss.
+fn rosette(c: &Canvas, centre: Point, radius: f32, n: usize, turn: usize, light: u32) {
+    let (x, y) = centre;
+    let shine = |color| mix(LEAD, color, light);
+    for (r, color, dx, dy) in [
+        (1.04, 0x15101a, 0.025, 0.035),
+        (1., 0x776777, 0., 0.),
+        (0.96, 0x342b38, 0.018, 0.025),
+        (0.88, 0x846e73, 0.012, 0.02),
+        (0.84, LEAD, 0., 0.),
+    ] {
+        c.disc(x + dx * radius, y + dy * radius, radius * r, color, 100);
+    }
+    let faceted = radius >= 11.;
+    let large = radius >= 30.;
+    for i in 0..n {
+        let angle = i as f32 * TAU / n as f32 - PI / 2.;
+        let half = PI / n as f32;
+        let at = |t: f32, r: f32| {
+            let (s, k) = (angle + half * t).sin_cos();
+            (x + k * radius * r, y + s * radius * r)
+        };
+        let rim = GLASS[(turn + i % 2) % GLASS.len()];
+        c.polygon(
+            &[
+                at(-0.97, 0.37),
+                at(-0.97, 0.75),
+                at(-0.5, 0.82),
+                at(0., 0.835),
+                at(0.5, 0.82),
+                at(0.97, 0.75),
+                at(0.97, 0.37),
+                at(0., 0.19),
+            ],
+            shine(mix(rim, LEAD, 33 + (i * 7 % 15) as u32)),
+            100,
+        );
+        let lobe = [
+            at(0., 0.18),
+            at(-0.45, 0.35),
+            at(-0.63, 0.46),
+            at(-0.74, 0.59),
+            at(-0.64, 0.7),
+            at(-0.36, 0.765),
+            at(0., 0.785),
+            at(0.36, 0.765),
+            at(0.64, 0.7),
+            at(0.74, 0.59),
+            at(0.63, 0.46),
+            at(0.45, 0.35),
+        ];
+        let hue = if i % 2 == 0 { AMBER_GLASS } else { BLOOD };
+        c.polygon(&lobe, LEAD, 100);
+        let gem = shine(mix(hue, MOON, 9));
+        if large {
+            // The glass beside the boss is the brightest part of the wheel.
+            let fork = at(0.09, 0.47);
+            glass(
+                c,
+                [lobe[0], lobe[1], lobe[2], fork, lobe[10], lobe[11]],
+                shine(mix(hue, MOON, 34)),
+                0.45,
+            );
+            glass(
+                c,
+                [lobe[2], lobe[3], lobe[4], lobe[5], lobe[6], fork],
+                gem,
+                0.45,
+            );
+            glass(
+                c,
+                [fork, lobe[6], lobe[7], lobe[8], lobe[9], lobe[10]],
+                shine(mix(hue, LEAD, 12)),
+                0.45,
+            );
+            glass(
+                c,
+                [at(0.7, 0.76), at(1., 0.64), at(1.3, 0.76), at(1., 0.82)],
+                shine(mix(rim, MOON, 46)),
+                0.35,
+            );
+            c.stroke(at(1., 0.35), at(1., 0.64), 0.95, 0x655269);
+        } else if faceted {
+            glass(
+                c,
+                [
+                    lobe[0], lobe[1], lobe[2], lobe[3], lobe[4], lobe[5], lobe[6],
+                ],
+                gem,
+                0.25,
+            );
+            glass(
+                c,
+                [
+                    lobe[0], lobe[6], lobe[7], lobe[8], lobe[9], lobe[10], lobe[11],
+                ],
+                shine(mix(hue, MOON, 29)),
+                0.25,
+            );
+        } else {
+            glass(c, lobe, gem, 0.25);
         }
     }
-    let centre = (x as f32 + w as f32 / 2., y as f32 + w as f32 * 0.52);
-    let radius = w as f32 * 0.27;
-    c.disc(centre.0, centre.1, radius, LEAD, 100);
-    rosette(c, centre, radius, 6, &[BLOOD, AMBER_GLASS]);
-    c.disc(centre.0, centre.1, radius * 0.26, MOON, 100);
+    c.disc(x, y, radius * 0.21, LEAD, 100);
+    c.disc(x, y, radius * 0.145, shine(MOON), 100);
 }
 
+/// A lancet is a continuous field of glass with a border and repeating floral
+/// medallions. The staggered joints in the border carry through into the field.
+fn lancet(c: &Canvas, [x, y, w, h]: [f32; 4], turn: usize) {
+    let frame = pointed_arch([x, y, w, h]);
+    c.polygon(&frame, 0x695a66, 100);
+    let lip = (w * 0.047).clamp(0.6, 1.6);
+    let [x, y, w, h] = [x + lip, y + lip * 1.6, w - lip * 2.4, h - lip * 2.3];
+    let aperture = pointed_arch([x, y, w, h]);
+    c.polygon(&aperture, LEAD, 100);
+
+    let field = GLASS[turn % GLASS.len()];
+    let border = GLASS[(turn + 3) % GLASS.len()];
+    let spring = aperture[1].1;
+    let bottom = y + h;
+    let detailed = w >= 13.;
+    let rows = if detailed {
+        ((bottom - spring) / (w * 1.1)).round().clamp(1., 4.) as usize
+    } else {
+        2
+    };
+    let step = (bottom - spring) / rows as f32;
+    let seam = (w * 0.018).clamp(0.24, 0.48);
+    let edge = |row: usize| {
+        let ry = spring + row as f32 * step;
+        let stagger = if row == 0 || row == rows {
+            0.
+        } else {
+            step * 0.11
+        };
+        [
+            (x, ry),
+            (x + w * 0.18, ry + stagger),
+            (x + w * 0.81, ry - stagger * 0.7),
+            (x + w, ry),
+        ]
+    };
+
+    // Fan the crown into the first lead joints at the springing line.
+    let joint = (x + w * 0.5, spring - w * 0.18);
+    for (i, a) in (1..25).step_by(6).enumerate() {
+        let color = if i == 0 || i == 3 { border } else { field };
+        let shard: [Point; 8] =
+            std::array::from_fn(|j| if j == 0 { joint } else { aperture[a + j - 1] });
+        glass(
+            c,
+            shard,
+            mix(color, if i % 2 == 1 { MOON } else { LEAD }, 13),
+            seam,
+        );
+    }
+    let [left, _, _, right] = edge(0);
+    glass(c, [left, joint, right], mix(field, LEAD, 16), seam * 0.8);
+    if detailed {
+        let bud = [
+            (joint.0, y + w * 0.15),
+            (joint.0 + w * 0.12, joint.1 - w * 0.13),
+            (joint.0, spring - w * 0.06),
+            (joint.0 - w * 0.12, joint.1 - w * 0.13),
+        ];
+        c.polygon(&bud, LEAD, 100);
+        glass(c, bud, mix(AMBER_GLASS, MOON, 15), 0.5);
+    }
+
+    for row in 0..rows {
+        let [a, b, d, e] = edge(row);
+        let [f, g, j, k] = edge(row + 1);
+        let cy = spring + (row as f32 + 0.5) * step;
+        let shift = if row % 2 == 0 { -0.10 } else { 0.13 };
+        let left_joint = (b.0 + w * shift, cy - step * 0.13);
+        let right_joint = (d.0 + w * shift * 0.65, cy + step * 0.13);
+        let left_edge = (x, left_joint.1 + step * 0.08);
+        let right_edge = (x + w, right_joint.1 - step * 0.12);
+        let dim = 24 + row as u32 * 4;
+        let gold = mix(AMBER_GLASS, border, 31);
+        for (pane, color) in [
+            ([a, b, left_joint, left_edge], mix(border, LEAD, dim)),
+            ([left_edge, left_joint, g, f], mix(gold, border, dim)),
+            ([d, e, right_edge, right_joint], mix(gold, border, dim + 9)),
+            ([right_joint, right_edge, k, j], mix(border, LEAD, dim + 6)),
+        ] {
+            glass(c, pane, color, seam);
+        }
+        let outer = [
+            between(b, d, 0.43),
+            d,
+            right_joint,
+            j,
+            between(g, j, 0.55),
+            g,
+            left_joint,
+            b,
+        ];
+        let centre = (x + w * (0.5 + shift * 0.16), cy);
+        let ring = outer.map(|p| between(centre, p, 0.61));
+        let heart = ring.map(|p| between(centre, p, 0.64));
+        if detailed {
+            for i in 0..outer.len() {
+                let next = (i + 1) % outer.len();
+                let cold = mix(field, LEAD, 11 + ((i * 13 + row * 7) % 31) as u32);
+                glass(c, [outer[i], outer[next], ring[next], ring[i]], cold, seam);
+                let color = if i % 2 == 0 { gold } else { AMBER_GLASS };
+                glass(
+                    c,
+                    [ring[i], ring[next], heart[next], heart[i]],
+                    color,
+                    seam * 0.75,
+                );
+            }
+        } else {
+            glass(c, outer, mix(field, LEAD, 14), seam);
+            c.polygon(&ring, LEAD, 100);
+        }
+        let flower = if field == BLOOD { VIOLET } else { BLOOD };
+        let petals = if detailed { heart } else { ring };
+        for i in (0..8).step_by(2) {
+            let color = mix(flower, MOON, 18 + (i * 3) as u32);
+            glass(
+                c,
+                [centre, petals[i], petals[i + 1], petals[(i + 2) % 8]],
+                color,
+                seam,
+            );
+        }
+        c.disc(centre.0, centre.1, (w * 0.071).max(0.55), MOON, 100);
+    }
+}
+
+fn glow(c: &Canvas, (x, y): Point, (rx, ry): Point, color: u32, strength: u32) {
+    for i in (1..=7).rev() {
+        let scale = i as f32 / 7.;
+        let ellipse: [Point; 28] = std::array::from_fn(|j| {
+            let (s, k) = (j as f32 * TAU / 28.).sin_cos();
+            (x + rx * k * scale, y + ry * s * scale)
+        });
+        c.polygon(&ellipse, color, strength);
+    }
+}
+
+/// Deep moulding around two lights and a stone-ringed rose.
+fn window(c: &Canvas, Rect(x, y, w, h): Rect, turn: usize) {
+    let [x, y, w, h] = [x as f32, y as f32, w as f32, h as f32];
+    let centre = x + w * 0.5;
+    let foot = y + h;
+    let color = GLASS[turn % GLASS.len()];
+    glow(c, (centre, y + h * 0.54), (w * 0.66, h * 0.52), color, 5);
+    let depth = (w * 0.045).clamp(0.8, 3.7);
+    for (dx, dy, shrink, color) in [
+        (-0.45, -0.2, -1., 0x16111b),
+        (0., 0., 0., 0x897786),
+        (0.36, 0.25, 0.49, STONE),
+        (0.92, 1.44, 1.48, 0x66576b),
+        (1.55, 2.29, 2.87, 0x211924),
+        (1.91, 3.1, 3.75, 0x29212e),
+    ] {
+        c.polygon(
+            &pointed_arch([
+                x + dx * depth,
+                y + dy * depth,
+                w - shrink * depth,
+                h - dy * depth,
+            ]),
+            color,
+            100,
+        );
+    }
+
+    let top = y + w * 0.71;
+    let sash = w * 0.38;
+    let sill = foot - depth * 1.5;
+    for (i, left) in [centre - sash - depth * 0.45, centre + depth * 0.45]
+        .into_iter()
+        .enumerate()
+    {
+        lancet(c, [left, top, sash, sill - top], turn + i);
+    }
+    let rose = (centre, y + w * 0.49);
+    rosette(c, rose, w * 0.25, if w < 30. { 4 } else { 6 }, turn, 100);
+    // A small cusped light fills the head of the mullion under the rose.
+    let cusp = [
+        (centre, y + w * 0.746),
+        (centre + w * 0.063, y + w * 0.81),
+        (centre + w * 0.055, y + w * 0.86),
+        (centre, y + w * 0.93),
+        (centre - w * 0.055, y + w * 0.86),
+        (centre - w * 0.063, y + w * 0.81),
+    ];
+    c.polygon(&cusp, 0x625264, 100);
+    glass(c, cusp, mix(color, MOON, 15), depth * 0.35);
+
+    let sill_face = [
+        (x + depth * 0.55, sill),
+        (x + w - depth * 0.55, sill),
+        (x + w + depth * 0.45, foot),
+        (x - depth * 0.45, foot),
+    ];
+    c.polygon(&sill_face, 0x4a3b4b, 100);
+    c.stroke(sill_face[0], sill_face[1], depth * 0.36, 0x87707b);
+}
 fn moon(c: &Canvas, x: f32, y: f32, r: f32) {
     for (k, percent) in [(1.7, 7), (1.4, 9), (1.18, 14)] {
         c.disc(x, y, r * k, MOON, percent);
@@ -183,7 +449,14 @@ pub(super) fn scene(c: &Canvas, r: Rect, pos: u32) {
         let top = y + h / 16;
         window(c, Rect(left, top, bay, h - h / 16 - h / 9), i as usize * 2);
         // Coloured light falls to the floor below each window.
-        c.fill(Rect(left, y + h - h / 9, bay, h / 9), 0x3a2430);
+        let light = GLASS[i as usize * 2 % GLASS.len()];
+        glow(
+            c,
+            (left as f32 + bay as f32 * 0.49, y as f32 + h as f32 * 0.938),
+            (bay as f32 * 0.65, h as f32 * 0.061),
+            mix(light, AMBER_GLASS, 35),
+            8,
+        );
     }
     c.fill(Rect(wall, y + h - h / 9, x + w - wall, 2), EDGE);
     // Thin iron railing across the open bay.
@@ -255,31 +528,15 @@ pub(super) fn floor(c: &Canvas, w: i32, y: i32) {
 
 /// Rose window; the glass is lit from behind while music plays.
 fn wheel(c: &Canvas, x: f32, y: f32, r: f32, lit: bool) {
-    let shine = |color| {
-        if lit {
-            mix(color, 0xffffff, 12)
-        } else {
-            mix(color, LEAD, 52)
-        }
-    };
-    for (k, color) in [(1., 0x07050a), (0.97, EDGE), (0.91, STONE), (0.87, LEAD)] {
-        c.disc(x, y, r * k, color, 100);
-    }
-    let glass = [BLOOD, SAPPHIRE, AMBER_GLASS, VIOLET].map(shine);
-    rosette(c, (x, y), r * 0.86, 12, &glass);
-    for i in 0..12 {
-        let (s, k) = (i as f32 * TAU / 12.).sin_cos();
-        c.disc(
-            x + k * r * 0.79,
-            y + s * r * 0.79,
-            r * 0.055,
-            shine(MOON),
-            100,
-        );
-        c.disc(x + k * r * 0.94, y + s * r * 0.94, r * 0.03, 0x8a7d93, 100);
-    }
+    rosette(
+        c,
+        (x, y),
+        r,
+        if r > 30. { 10 } else { 6 },
+        0,
+        if lit { 100 } else { 44 },
+    );
 }
-
 /// `level` is the height of the flame; none leaves a smoking wick.
 fn candle(c: &Canvas, x: i32, base: i32, w: i32, tall: i32, level: Option<f32>) {
     let top = base - tall;
