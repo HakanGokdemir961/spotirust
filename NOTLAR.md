@@ -131,6 +131,7 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 - [ ] Güncelleme bitince uygulama kendini kapatıp yeniden açsın. Arda 24 Aralık 2026'da 0.7.1'den 0.7.2'ye geçerken uygulamanın kendiliğinden açılmadığını, elle kapatıp açtığını bildirdi.
   - Bu geçişte bekleniyordu: güncellemeyi 0.7.1'in eski güncelleyicisi yaptı, yeniden açma kodu 0.7.2 ile geldi.
   - 0.7.2'den sonraki ilk güncellemede doğrulanmalı. Yazılabilir bir klasörde açılıştaki akış denendi ve çalıştı. **Güncelle** düğmesi ve Arda'nın kullandığı `C:\` gibi izin isteyen konum gerçek güncellemeyle denenmedi.
+  - 27 Aralık 2026: v0.8.3 yayınlandı. Yeniden açılma, 0.8.2'den bu sürüme geçerken doğrulanabilir.
 
 ### Mobil
 
