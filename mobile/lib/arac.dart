@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'dart:typed_data';
 import 'package:flutter/services.dart';
 
 import 'oynatici.dart';
@@ -24,6 +25,9 @@ class _AracAyariState extends State<AracAyari> {
   late final en = TextEditingController(text: widget.o.en == 0 ? '' : widget.o.en.toString());
   late final boy = TextEditingController(text: widget.o.boy == 0 ? '' : widget.o.boy.toString());
   bool kayit = false;
+  late final kapaklar = {
+    for (final g in Gorunum.values) g: widget.o.yerel.aracKapak(g.name),
+  };
 
   @override
   void dispose() {
@@ -61,9 +65,50 @@ class _AracAyariState extends State<AracAyari> {
     return Scaffold(
       appBar: AppBar(title: const Text('Araç görseli')),
       body: ListView(padding: const EdgeInsets.all(20), children: [
-        const Text('Android Auto’da Yunuslar, oynatıcı kapağını değiştirir. Diğer temalarda albüm kapağı görünür. En ve boy yalnızca ayrı radyo widget’ına uygulanır.'),
-        const SizedBox(height: 18),
-        const Text('En ve boy', style: TextStyle(fontWeight: FontWeight.bold)),
+        const Text('Android Auto kapağı', style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        const Text('Kapağın üzerindeki çubuk şarkı konumu alındığında yenilenir. İleri ve geri sarmak için Android Auto’nun süre çubuğunu kullan.'),
+        const SizedBox(height: 14),
+        GridView.count(
+          crossAxisCount: MediaQuery.sizeOf(context).width > 600 ? 4 : 2,
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 10,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          children: [
+            for (final g in Gorunum.values)
+              Semantics(
+                label: g.ad,
+                selected: tema == g,
+                button: true,
+                child: GestureDetector(
+                  onTap: () => setState(() => tema = g),
+                  child: Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: tema == g ? renk(g.vurgu) : Colors.transparent, width: 3),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(9),
+                      child: FutureBuilder<Uint8List?>(
+                        future: kapaklar[g],
+                        builder: (context, s) => s.data == null
+                            ? Center(child: Text(g.ad))
+                            : Image.memory(s.data!, fit: BoxFit.cover),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        FilledButton(onPressed: kayit || (!otomatik && oran == null) ? null : kaydet, child: Text('${tema.ad} temasını kaydet')),
+        const Divider(height: 36),
+        const Text('Radyo widget’ı', style: TextStyle(fontWeight: FontWeight.bold)),
+        const Text('En ve boy yalnızca ayrı radyo widget’ını etkiler.'),
+        const SizedBox(height: 12),
         Wrap(spacing: 6, children: [
           for (final (x, y) in [(0,0), (4,3), (16,9), (21,9), (600,162)])
             ChoiceChip(
@@ -82,17 +127,6 @@ class _AracAyariState extends State<AracAyari> {
           'İki değer gir. En / boy 0,5 ile 6 arasında olmalı.' :
           'Oran ${oran.toStringAsFixed(2)} ∶ 1 • Düğmelerin sığması için boyut sınırlanabilir.'),
         const SizedBox(height: 22),
-        const Text('Panel teması', style: TextStyle(fontWeight: FontWeight.bold)),
-        Wrap(spacing: 6, children: [
-          for (final g in Gorunum.values)
-            ChoiceChip(
-              avatar: CircleAvatar(backgroundColor: renk(g.vurgu)),
-              label: Text(g.ad),
-              selected: tema == g,
-              onSelected: (_) => setState(() => tema = g),
-            ),
-        ]),
-        const Text('Yunuslar kapağı sabittir. Android Auto düğmelerin yerleşimini belirler.'),
         const SizedBox(height: 20),
         FilledButton(onPressed: kayit || (!otomatik && oran == null) ? null : kaydet, child: const Text('Kaydet')),
       ]),

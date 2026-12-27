@@ -210,6 +210,8 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 
 ## Kararlar
 
+- [Kod] 27 Aralık 2026. Temalar denemesinde sekiz masaüstü sahnesi ve yüzde 0–100 çubukları Rust çiziminden üretilir. Android Auto kapağındaki konum Spotify durumuna bağlıdır. Sistem çubuğu sarma işlevini korur.
+
 - [Kod] 27 Aralık 2026. Android Auto bağlıyken Yunuslar teması oturumun statik medya görseline ve devam et satırına uygulanıyor. Widget bağlantısı gerekmiyor. Ayrı deneme paketi com.spotirust.mobile.yunuslar.
 
 - [Kod] 26 Aralık 2026. Android Auto medya tarayıcısı ve statik radyo widget’ı ayrı çalışır. Deneme iş akışı farklı paket adı kullanır. Asıl imza olmadan spotirust.apk değiştirilmez.

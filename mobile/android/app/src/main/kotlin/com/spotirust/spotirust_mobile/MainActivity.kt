@@ -42,6 +42,15 @@ object Motor {
                     Radyo.durum(context, durum)
                     yanit.success(null)
                 }
+                "aracKapak" -> {
+                    val kaynak = AracTemasi.sec(cagri.arguments<String>()).resim
+                    thread {
+                        val png = runCatching {
+                            context.resources.openRawResource(kaynak).use { it.readBytes() }
+                        }.getOrNull()
+                        ana.post { yanit.success(png) }
+                    }
+                }
                 "panel" -> {
                     Radyo.ayarla(context, cagri.arguments()!!)
                     yanit.success(null)

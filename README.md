@@ -84,13 +84,13 @@ Spotirust en fazla sekiz liste kimliğini şifreli Web API oturumuyla birlikte s
 
 ### Android Auto denemesi
 
-Önce park hâlinde telefonda oturum aç ve Spotify’da müzik çal. Android Auto uygulama listesinde sunuluyorsa Spotirust Auto’yu seç. Medya ekranı sistem tarafından çizilir. Bağlanınca varsayılan uygulama değişmez. GitHub’dan kurulan paket her araçta görünmeyebilir.
+Önce park hâlinde telefonda oturum aç ve Spotify’da müzik çal. Android Auto uygulama listesinde sunuluyorsa Spotirust Temalar’ı seç. Medya ekranı sistem tarafından çizilir. Bağlanınca varsayılan uygulama değişmez. GitHub’dan kurulan paket her araçta görünmeyebilir.
 
-Widget destekleyen sistemlerde Spotirust Radyo paneli ayrıca eklenebilir. **Ayarlar → Araç görseli** altında otomatik boyut, hazır oranlar, özel en ve boy ile tema rengi seçilebilir. Bunlar yalnızca paneli etkiler. Yunuslar sabit karedir. Video oynatılmaz.
+Widget destekleyen sistemlerde Spotirust Radyo paneli ayrıca eklenebilir. **Ayarlar → Araç görseli** altında otomatik boyut, hazır oranlar, özel en ve boy seçilebilir. Bu boyutlar yalnızca paneli etkiler. Yunuslar sabit karedir. Video oynatılmaz.
 
-Yunuslar denemesinde Android Auto bağlantısı sırasında mavi radyo kapağı gösterilir. Diğer temalar albüm kapağına döner.
+Giriş ekranındaki veya ayarlardaki **Araç görseli** bölümünde sekiz kapaktan birini seçip kaydet. Önizlemedeki çubuk örnektir. Android Auto’da kapaktaki çubuk Spotify’dan konum alındıkça güncellenir. Sarmak için sistemin süre çubuğunu kullan.
 
-Deneme paketi `com.spotirust.mobile.yunuslar` ayrı kurulur. Test imzası her derlemede değişebilir. Arka planda Spotify’ı uyandırma izni için aşağıdaki Android paket kaydında deneme paketini ve onun imza parmak izini kullan. Normal APK güncellemesi bu pakete uygulanmaz.
+Deneme paketi `com.spotirust.mobile.temalar` ayrı kurulur. Test imzası her derlemede değişebilir. Arka planda Spotify’ı uyandırma izni için aşağıdaki Android paket kaydında deneme paketini ve onun imza parmak izini kullan. Normal APK güncellemesi bu pakete uygulanmaz.
 
 `mobile` klasöründeki uygulama telefondaki Spotify uygulamasını yönetir, sesi kendisi çalmaz. Spotify uygulaması ve Premium gerekir. Arama, kitaplık, sanatçı ve albüm sayfaları, sıra, cihaz seçimi, Jam ve masaüstündeki temaların hepsi vardır. Oturum, Android Keystore ile şifrelenerek yalnızca telefonda saklanır.
 

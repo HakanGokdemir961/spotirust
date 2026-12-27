@@ -28,6 +28,10 @@ void main() {
     Oynatici ac() => Oynatici(AracSpotify(kasa), yerel: SahteYerel(), spotifyAc: () async => false);
     final ilk = ac();
     await ilk.basla();
+    for (final g in Gorunum.values) {
+      await ilk.panelSec(g, 1280, 480);
+      expect(kasa.veri['aracPanel'], '${g.name} 1280 480');
+    }
     await ilk.panelSec(Gorunum.winamp, 1280, 480);
     final o = ac();
     await o.basla();

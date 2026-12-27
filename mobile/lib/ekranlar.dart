@@ -128,6 +128,13 @@ class _GirisEkraniState extends State<GirisEkrani> {
                     child: Text('Spotify ile giriş yap'),
                   ),
                 ),
+                TextButton.icon(
+                  onPressed: giriyor ? null : () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => AracAyari(widget.o)),
+                  ),
+                  icon: const Icon(Icons.directions_car),
+                  label: const Text('Araç görseli'),
+                ),
                 if (giriyor)
                   TextButton(
                     onPressed: () => unawaited(widget.o.spotify.girisiBirak()),

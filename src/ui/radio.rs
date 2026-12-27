@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod android;
 mod deck;
 mod display;
 mod gothic;

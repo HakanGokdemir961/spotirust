@@ -21,7 +21,8 @@ class Radyo : AppWidgetProvider() {
         private var caliyor = false
         private fun tercihler(c: Context) = c.getSharedPreferences("radyo", Context.MODE_PRIVATE)
 
-        fun yunuslar(c: Context) = tercihler(c).getString("tema", "yunuslar") == "yunuslar"
+        private var yuzde = 0
+        fun tema(c: Context) = AracTemasi.sec(tercihler(c).getString("tema", null))
 
         fun ayarla(c: Context, m: Map<String, Any>) {
             tercihler(c).edit().putInt("en", m["en"] as Int).putInt("boy", m["boy"] as Int)
@@ -34,7 +35,10 @@ class Radyo : AppWidgetProvider() {
             val baslik = m?.get("ad") as? String ?: "SPOTIRUST"
             val sanatci = m?.get("alt") as? String ?: "NO SIGNAL"
             val aktif = m?.get("caliyor") == true
-            if (baslik == ad && sanatci == alt && aktif == caliyor) return
+            val yeni = AracTemasi.oran((m?.get("konum") as? Number)?.toLong() ?: 0,
+                (m?.get("sure") as? Number)?.toLong() ?: 0)
+            if (baslik == ad && sanatci == alt && aktif == caliyor && yeni == yuzde) return
+            yuzde = yeni
             ad = baslik
             alt = sanatci
             caliyor = aktif
@@ -103,71 +107,9 @@ class Radyo : AppWidgetProvider() {
         kutu(0, 0, 600, 162, 0xff94989e.toInt())
         kutu(4, 4, 592, 154, 0xff080c12.toInt())
         kutu(112, 10, 392, 142, 0xff03121e.toInt())
-        if (tema == "yunuslar") {
-            // Masaüstünün 424 × 106 boyutlu ilk karesi, aynı LCD karartması.
-            val kare = c.resources.openRawResource(R.raw.yunuslar).use { it.readBytes() }
-            val piksel = IntArray(kare.size) { i ->
-                val x = i % 424
-                val y = i / 424
-                val l = (kare[i].toInt() and 255) * (10 + (x - 154).coerceIn(0, 80)) *
-                    minOf(106 - y, 28) * (if (y % 3 == 2) 84 else 100) / (90 * 28 * 100)
-                Color.rgb(3 + 54*l/255, 18 + 205*l/255, 30 + 225*l/255)
-            }
-            val goruntu = Bitmap.createBitmap(piksel, 424, 106, Bitmap.Config.ARGB_8888)
-            tuval.drawBitmap(goruntu, null, Rect(116, 12, 501, 119), f)
-        }
-        if (tema != "yunuslar") {
-            // Sabit LCD süsleri başlık ve sanatçı metninin arkasında kalır.
-            val silik = (vurgu and 0xffffff) or 0x46000000
-            f.color = silik
-            f.strokeWidth = 2f
-            when (tema) {
-                "retrowave" -> {
-                    tuval.drawCircle(415f, 57f, 42f, f)
-                    for (i in 0..8) {
-                        tuval.drawLine(415f, 86f, 310f + i*24, 148f, f)
-                        kutu(370, 47 + i*6, 91, 2, 0xff03121e.toInt())
-                    }
-                }
-                "orumcek" -> {
-                    f.style = Paint.Style.STROKE
-                    for (i in 1..4) tuval.drawCircle(419f, 72f, 15f*i, f)
-                    for (i in 0..7) {
-                        tuval.drawLine(419f, 72f, 419f, 13f, f)
-                        tuval.rotate(45f, 419f, 72f)
-                    }
-                    f.style = Paint.Style.FILL
-                }
-                "jdm" -> {
-                    f.style = Paint.Style.STROKE
-                    f.strokeWidth = 7f
-                    tuval.drawArc(354f, 23f, 478f, 147f, 150f, 240f, false, f)
-                    tuval.drawLine(416f, 85f, 450f, 46f, f)
-                    f.style = Paint.Style.FILL
-                }
-                "piksel" -> {
-                    for (i in 0..17) {
-                        val h = (i*i % 7 + 1)*8
-                        tuval.drawRect(327f + i*9, 114f-h, 335f + i*9, 114f, f)
-                    }
-                    tuval.drawRect(394f, 26f, 418f, 50f, f)
-                }
-                "gotik" -> {
-                    f.style = Paint.Style.STROKE
-                    for (i in 0..7) {
-                        tuval.drawOval(402f, 15f, 428f, 72f, f)
-                        tuval.rotate(45f, 415f, 72f)
-                    }
-                    f.style = Paint.Style.FILL
-                }
-                "winamp" -> for (i in 0..19) {
-                    for (j in 0..((i*7 + i*i) % 15)) {
-                        tuval.drawRect(329f + i*8, 111f - j*6, 335f + i*8, 115f - j*6, f)
-                    }
-                }
-                else -> for (i in 0..6) tuval.drawCircle(422f, 76f, 8f*i, f)
-            }
-        }
+        val kapak = AracKapagi.al(c, AracTemasi.sec(tema), yuzde)
+        tuval.drawBitmap(kapak, Rect(0, 0, 256, 142), Rect(272, 11, 501, 116), f)
+        kutu(115, 12, 258, 104, 0x9803121e.toInt())
         yazi("SPOTIRUST", 17, 24, 14, 92, Color.WHITE)
         for ((r, renk) in listOf(43 to metal, 40 to vurgu, 36 to Color.BLACK, 31 to metal)) {
             f.color = renk
@@ -184,7 +126,7 @@ class Radyo : AppWidgetProvider() {
         yazi(if (caliyor) "PLAY" else "READY", 125, 36, 17, 90)
         yazi(ad, 125, 71, 25, 365, Color.WHITE)
         yazi(alt, 125, 103, 21, 364)
-        yazi("SPOTIRUST  /  " + tema.uppercase(), 125, 141, 15, 360)
+        tuval.drawBitmap(kapak, Rect(0, 206, 256, 250), Rect(114, 116, 502, 153), f)
         for (i in 0..1) {
             val y = 10 + 74*i
             kutu(513, y, 76, 68, metal)

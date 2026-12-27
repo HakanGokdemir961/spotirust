@@ -19,7 +19,7 @@
 
 ## Android Auto denemesi
 
-- Yunuslar teması Android Auto’da statik oynatıcı kapağı olarak da gösterilir. Diğer temalarda albüm kapağı korunur.
+- Sekiz masaüstü teması Android Auto kapağına ve radyo widget’ına taşındı. Her temanın ilerleme çubuğu Spotify’dan gelen konumu gösterir.
 
 - Android Auto medya kataloğu, oynatma kontrolleri ve widget destekleyen ekranlar için sabit radyo paneli eklendi. Ayarlar → Araç görseli bölümünde oran ve renk seçilebilir.
 

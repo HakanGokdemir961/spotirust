@@ -1,6 +1,7 @@
 /// Android'e özgü işler. Karşılıkları `MainActivity.kt` içindedir.
 library;
 
+import 'dart:typed_data';
 import 'package:flutter/services.dart';
 
 import 'spotify.dart';
@@ -72,6 +73,16 @@ class Yerel {
   /// Arka plandaki bağlantı üzerinden doğrudan çalar.
   Future<bool> cal(String uri) async =>
       await _sor<bool>('cal', {'uri': uri}) ?? false;
+
+  Future<Uint8List?> aracKapak(String ad) async {
+    try {
+      return await _kanal.invokeMethod<Uint8List>('aracKapak', ad);
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
 
   Future<void> panel(String tema, int renk, int en, int boy) =>
       _sor<void>('panel', {'tema': tema, 'renk': renk, 'en': en, 'boy': boy});
