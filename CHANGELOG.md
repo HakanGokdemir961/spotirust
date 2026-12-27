@@ -19,7 +19,7 @@
 
 ## Android Auto denemesi
 
-- Sekiz masaüstü teması Android Auto kapağına ve radyo widget’ına taşındı. Her temanın ilerleme çubuğu Spotify’dan gelen konumu gösterir.
+- Android Auto oynatıcısında gerçek albüm kapağı geri geldi. Sekiz tema, Dinlemeye devam et görselini ve ayrı radyo widget’ında kapağın çevresindeki sahneyi, düğmeleri ve çubuğu değiştirir.
 
 - Android Auto medya kataloğu, oynatma kontrolleri ve widget destekleyen ekranlar için sabit radyo paneli eklendi. Ayarlar → Araç görseli bölümünde oran ve renk seçilebilir.
 

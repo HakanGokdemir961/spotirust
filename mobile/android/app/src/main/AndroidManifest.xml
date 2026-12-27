@@ -34,6 +34,8 @@
         </activity>
         <meta-data android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc"/>
+        <meta-data android:name="com.google.android.gms.car.application.theme"
+            android:resource="@style/AracStili"/>
         <service
             android:name=".OynaticiServisi"
             android:exported="true"

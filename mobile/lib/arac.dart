@@ -65,9 +65,9 @@ class _AracAyariState extends State<AracAyari> {
     return Scaffold(
       appBar: AppBar(title: const Text('Araç görseli')),
       body: ListView(padding: const EdgeInsets.all(20), children: [
-        const Text('Android Auto kapağı', style: TextStyle(fontWeight: FontWeight.bold)),
+        const Text('Radyo teması', style: TextStyle(fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
-        const Text('Kapağın üzerindeki çubuk şarkı konumu alındığında yenilenir. İleri ve geri sarmak için Android Auto’nun süre çubuğunu kullan.'),
+        const Text('Android Auto çalan şarkının albüm kapağını gösterir ve arka planı kendi belirler. Tema, Dinlemeye devam et görselinde ve ayrı radyo widget’ında görünür.'),
         const SizedBox(height: 14),
         GridView.count(
           crossAxisCount: MediaQuery.sizeOf(context).width > 600 ? 4 : 2,

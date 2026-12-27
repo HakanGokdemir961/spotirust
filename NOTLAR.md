@@ -210,6 +210,8 @@ Projenin ortak çalışma notları. Repoda tutulur, nasıl kullanılacağı `AGE
 
 ## Kararlar
 
+- [Kod] 27 Aralık 2026. Panel denemesinde medya oturumunda albüm kapağı korunur. Tema ayrı widget’ın çevresine ve devam et satırına uygulanır. Android Auto için sabit turkuaz vurgu istenir. Dinamik araç arka planı uygulamanın denetiminde değildir.
+
 - [Kod] 27 Aralık 2026. Temalar denemesinde sekiz masaüstü sahnesi ve yüzde 0–100 çubukları Rust çiziminden üretilir. Android Auto kapağındaki konum Spotify durumuna bağlıdır. Sistem çubuğu sarma işlevini korur.
 
 - [Kod] 27 Aralık 2026. Android Auto bağlıyken Yunuslar teması oturumun statik medya görseline ve devam et satırına uygulanıyor. Widget bağlantısı gerekmiyor. Ayrı deneme paketi com.spotirust.mobile.yunuslar.

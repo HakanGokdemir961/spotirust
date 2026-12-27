@@ -15,4 +15,7 @@
     <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
         <item name="android:windowBackground">?android:colorBackground</item>
     </style>
+    <style name="AracStili" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#42E3FF</item>
+    </style>
 </resources>

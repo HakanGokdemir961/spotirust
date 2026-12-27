@@ -48,6 +48,10 @@ class OynaticiServisi : MediaBrowserService() {
         private const val KOMUT = "komut"
         private val izin = java.util.UUID.randomUUID().toString()
 
+        fun kapakHazir() {
+            ornek?.yenile()
+        }
+
         fun temaDegisti() {
             ornek?.let {
                 it.yenile()
@@ -98,8 +102,6 @@ class OynaticiServisi : MediaBrowserService() {
 
     private val ana = Handler(Looper.getMainLooper())
     private lateinit var oturum: MediaSession
-    private var kapakAdresi = ""
-    private var kapak: Bitmap? = null
 
     private var basladi = false
     private var arac: Durum? = null
@@ -222,22 +224,14 @@ class OynaticiServisi : MediaBrowserService() {
     private fun yenile() {
         val d = if (bagli) arac ?: son else son
         oturum.isActive = bagli || d != null
-        val tema = if (bagli) Radyo.tema(this) else null
+        val tema = if (bagli && d == null) Radyo.tema(this) else null
+        val album = AlbumKapagi.al(this, d?.kapak.orEmpty())
         oturum.setMetadata(
             MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, d?.ad ?: "Spotirust")
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, d?.alt ?: tema?.ad.orEmpty())
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, d?.sure ?: 0)
-                .apply {
-                    if (tema != null) {
-                        val p = AracTemasi.oran(d?.konum ?: 0, d?.sure ?: 0)
-                        putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART,
-                            AracKapagi.al(this@OynaticiServisi, tema, p))
-                    } else {
-                        putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART,
-                            kapak.takeIf { d != null && d.kapak == kapakAdresi })
-                    }
-                }
+                .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, album)
                 .build(),
         )
         oturum.setPlaybackState(
@@ -256,7 +250,6 @@ class OynaticiServisi : MediaBrowserService() {
                 )
                 .build(),
         )
-        if (d != null && d.kapak != kapakAdresi) kapagiAl(d.kapak)
         if (!basladi) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NO, bildirim(d), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
@@ -292,7 +285,7 @@ class OynaticiServisi : MediaBrowserService() {
             .setSmallIcon(R.drawable.ic_bildirim)
             .setContentTitle(d?.ad ?: "Spotirust")
             .setContentText(d?.alt)
-            .setLargeIcon(kapak.takeIf { d != null && d.kapak == kapakAdresi })
+            .setLargeIcon(AlbumKapagi.bul(d?.kapak.orEmpty()))
             .setContentIntent(ac)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setShowWhen(false)
@@ -317,14 +310,28 @@ class OynaticiServisi : MediaBrowserService() {
         return yapici.build()
     }
 
-    private fun kapagiAl(adres: String) {
-        kapakAdresi = adres
+}
+
+// Bildirim, Android Auto ve radyo paneli aynı, değiştirilmemiş albüm görselini alır.
+object AlbumKapagi {
+    private val ana = Handler(Looper.getMainLooper())
+    private var adres = ""
+    private var kapak: Bitmap? = null
+    private var deneme = 0L
+
+    fun bul(url: String) = kapak.takeIf { url == adres }
+
+    fun al(c: Context, url: String): Bitmap? {
+        if (!url.startsWith("https://")) return null
+        val simdi = SystemClock.elapsedRealtime()
+        if (url == adres && (kapak != null || simdi < deneme)) return kapak
+        val context = c.applicationContext
+        adres = url
         kapak = null
-        // Adres Dart tarafında yalnızca Spotify'ın kapak sunucularından seçilir.
-        if (!adres.startsWith("https://")) return
+        deneme = simdi + 30_000
         thread {
             val resim = runCatching {
-                val baglanti = URL(adres).openConnection() as HttpURLConnection
+                val baglanti = URL(url).openConnection() as HttpURLConnection
                 baglanti.connectTimeout = 10_000
                 baglanti.readTimeout = 10_000
                 try {
@@ -334,11 +341,13 @@ class OynaticiServisi : MediaBrowserService() {
                 }
             }.getOrNull()
             ana.post {
-                if (resim != null && ornek === this && kapakAdresi == adres) {
+                if (resim != null && adres == url) {
                     kapak = resim
-                    yenile()
+                    OynaticiServisi.kapakHazir()
+                    Radyo.yenile(context)
                 }
             }
         }
+        return null
     }
 }

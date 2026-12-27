@@ -26,10 +26,10 @@ android {
         applicationId = "com.spotirust.mobile"
         val deneme = System.getenv("SPOTIRUST_AUTO_PREVIEW") == "true"
         if (deneme) {
-            applicationIdSuffix = ".temalar"
+            applicationIdSuffix = ".panel"
             versionNameSuffix = "-auto"
         }
-        manifestPlaceholders["uygulamaAdi"] = if (deneme) "Spotirust Temalar" else "Spotirust"
+        manifestPlaceholders["uygulamaAdi"] = if (deneme) "Spotirust Panel" else "Spotirust"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
