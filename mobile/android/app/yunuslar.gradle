@@ -75,5 +75,5 @@ def kapak = tasks.register('yunuslarKapagi') {
         ImageIO.write(resim,'png',cikti)
     }
 }
-android.sourceSets.main.res.srcDir(dizin)
+android.sourceSets.main.res.srcDir(dizin.get().asFile)
 tasks.named('preBuild').configure { dependsOn(kapak) }
