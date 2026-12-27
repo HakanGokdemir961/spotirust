@@ -22,6 +22,7 @@ mod offline;
 mod queue;
 mod radio;
 mod scroll;
+mod seek;
 mod similar;
 mod system;
 pub(crate) use system::{update_in_place, wait_for_exit, UPDATE, UPDATED};
@@ -246,6 +247,7 @@ struct App {
     transparency: u32,
     transparency_drag: Option<Rect>,
     jog: jog::Jog,
+    seek: seek::Seek,
     history: Vec<Item>,
     show_tracks: bool,
     track_origin: Option<PlaylistStart>,
@@ -332,6 +334,7 @@ impl App {
             transparency: 0,
             transparency_drag: None,
             jog: Default::default(),
+            seek: Default::default(),
             history: vec![],
             show_tracks: false,
             track_origin: None,
@@ -397,6 +400,17 @@ impl App {
         if self.jam.blocks(&cmd) {
             self.tell("Jam’de müziği başlatan kişi yönetiyor. Şarkı önermek için sıraya ekle.");
             return false;
+        }
+        if matches!(
+            cmd,
+            Command::Play(_)
+                | Command::PlayInList(..)
+                | Command::Next
+                | Command::Previous
+                | Command::Seek(_)
+                | Command::ResumeAt(_)
+        ) {
+            self.seek.forget();
         }
         if matches!(
             cmd,
@@ -1320,6 +1334,9 @@ impl App {
                     } else if matches!(cmd, Command::Play(_)) {
                         self.track_origin = None;
                     }
+                    if matches!(cmd, Command::Seek(_)) {
+                        self.seek.forget();
+                    }
                     if matches!(cmd, Command::Queue) {
                         self.queue.failed();
                         continue;
@@ -1355,6 +1372,7 @@ impl App {
                 }
             }
         }
+        dirty |= self.seek_tick();
         if !self.mini
             && !self.shelf.folded
             && !self.shelf.failed
@@ -1892,6 +1910,7 @@ impl App {
         if self.jog.active() {
             self.jog_cancel();
         }
+        self.seek.abandon();
         unsafe {
             let flags = WS_OVERLAPPEDWINDOW;
             if self.mini {
@@ -1942,13 +1961,11 @@ impl App {
     }
     fn click(&mut self, point: (i32, i32)) {
         if let Some((r, mut action)) = self.hit(point) {
-            let ratio = ((point.0 - r.0) as f64 / (r.2 - 1).max(1) as f64).clamp(0., 1.);
             match action {
                 Action::Seek => {
                     if let Some(p) = &self.player {
-                        action = Action::Send(Command::Seek(
-                            (ratio * p.item.duration.saturating_sub(1) as f64) as u32,
-                        ))
+                        action =
+                            Action::Send(Command::Seek(seek::value_at(r, point.0, p.item.duration)))
                     }
                 }
                 Action::Volume | Action::Transparency => return,
@@ -2412,6 +2429,14 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     app.mouse = point;
                     app.begin_volume(r, point.0);
                     SetTimer(window, 3, 16, None);
+                } else if let Some((r, Action::Seek)) = app.hit(point) {
+                    // A Jam guest falls through to the click, which explains why not.
+                    if !app.begin_seek(r, point.0) {
+                        return None;
+                    }
+                    SetFocus(window);
+                    SetCapture(window);
+                    app.mouse = point;
                 } else {
                     return None;
                 }
@@ -2440,6 +2465,24 @@ unsafe extern "system" fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             WM_CAPTURECHANGED | WM_CANCELMODE if app.transparency_drag.is_some() => {
                 app.transparency_drag = None;
+                if msg == WM_CANCELMODE {
+                    ReleaseCapture();
+                }
+            }
+            WM_MOUSEMOVE | WM_LBUTTONUP if app.seek.dragging() => {
+                app.mouse = point;
+                if msg == WM_LBUTTONUP {
+                    app.finish_seek(point.0);
+                    ReleaseCapture();
+                } else {
+                    app.drag_seek(point.0);
+                }
+                SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+                InvalidateRect(window, null(), 0);
+                return Some(0);
+            }
+            WM_CAPTURECHANGED | WM_CANCELMODE if app.seek.dragging() => {
+                app.seek.cancel();
                 if msg == WM_CANCELMODE {
                     ReleaseCapture();
                 }

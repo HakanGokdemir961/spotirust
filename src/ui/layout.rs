@@ -2226,14 +2226,15 @@ impl App {
             }
             c.icon(r, icon, 18, INK);
         }
-        let pos = p.progress(self.updated);
+        let pos = self.seek.preview(&p, p.progress(self.updated));
         let duration = p.item.duration;
         let span = progress_span(w);
         let start = cx - span / 2;
         let py = y + 74;
         let mut played = None;
         if duration != 0 {
-            let hot = self.target(Rect(start, py - 9, span, 18), Action::Seek);
+            let hot =
+                self.target(Rect(start, py - 9, span, 18), Action::Seek) || self.seek.dragging();
             let n = (span as i64 * pos as i64 / duration as i64) as i32;
             played = Some((n.clamp(0, span), hot));
         }
