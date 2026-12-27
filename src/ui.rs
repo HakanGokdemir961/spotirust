@@ -164,7 +164,10 @@ struct Shelf {
     info_pending: bool,
     live: Option<String>,
     last_played: Option<String>,
+    /// The library: what Spotify lists as the user's own and saved playlists.
     lists: Vec<Item>,
+    /// Details of recently played lists that are not (yet) in the library.
+    heard: Vec<Item>,
     offset: u32,
     loading: bool,
     more: bool,
@@ -182,6 +185,33 @@ impl Shelf {
                 .position(|id| *id == item.uri)
                 .unwrap_or(8)
         });
+        self.heard.retain(|v| self.recent.contains(&v.uri));
+        self.requested.retain(|id| self.recent.contains(id));
+    }
+    fn find(&self, id: &str) -> Option<&Item> {
+        self.lists.iter().chain(&self.heard).find(|v| v.uri == id)
+    }
+    fn recent_lists(&self) -> Vec<Item> {
+        self.recent
+            .iter()
+            .filter_map(|id| self.find(id).cloned())
+            .collect()
+    }
+    /// Before the first library page replaces the old one. Recent lists keep
+    /// their name and cover even if they only come back on a later page.
+    fn reset_library(&mut self) {
+        let old = self.lists.drain(..);
+        self.heard
+            .extend(old.filter(|v| self.recent.contains(&v.uri)));
+    }
+    /// Details of one list, which do not say whether it is in the library.
+    fn add_info(&mut self, item: Item) {
+        if self.lists.iter().any(|v| v.uri == item.uri) {
+            self.add_lists(&[item]);
+        } else {
+            self.heard.retain(|v| v.uri != item.uri);
+            self.heard.push(item);
+        }
     }
     fn merge_history(&mut self, ids: Vec<String>) {
         for id in ids {
@@ -196,6 +226,7 @@ impl Shelf {
     }
     fn add_lists(&mut self, items: &[Item]) {
         for item in items {
+            self.heard.retain(|v| v.uri != item.uri);
             if let Some(existing) = self.lists.iter_mut().find(|v| v.uri == item.uri) {
                 existing.clone_from(item);
             } else {
@@ -579,8 +610,8 @@ impl App {
         self.shelf.recent.retain(|v| *v != id);
         self.shelf.recent.insert(0, id.clone());
         self.shelf.recent.truncate(8);
-        if !self.shelf.lists.iter().any(|v| v.uri == id) {
-            self.shelf.lists.push(Item {
+        if self.shelf.find(&id).is_none() {
+            self.shelf.heard.push(Item {
                 uri: id.clone(),
                 title: if p.context_name.is_empty() {
                     format!("Liste · {}", &id[..id.len().min(6)])
@@ -611,11 +642,10 @@ impl App {
             .iter()
             .find(|id| {
                 !self.shelf.requested.contains(*id)
-                    && !self
+                    && self
                         .shelf
-                        .lists
-                        .iter()
-                        .any(|v| v.uri == **id && (!v.art.is_empty() || !v.artist.is_empty()))
+                        .find(id)
+                        .is_none_or(|v| v.art.is_empty() && v.artist.is_empty())
             })
             .cloned();
         if let Some(id) = next {
@@ -1030,12 +1060,16 @@ impl App {
                         dirty = true;
                         if let Ok(Reply::Page(page)) = &outcome {
                             if n == 0 {
-                                self.shelf
-                                    .lists
-                                    .retain(|v| self.shelf.recent.contains(&v.uri));
+                                self.shelf.reset_library();
                             }
-                            self.covers.load(&page.items, n == 0);
                             self.shelf.add_lists(&page.items);
+                            if n == 0 {
+                                // Keep the covers of recent lists outside this page.
+                                let keep = [&page.items[..], &self.shelf.heard].concat();
+                                self.covers.load(&keep, true);
+                            } else {
+                                self.covers.load(&page.items, false);
+                            }
                             self.shelf.more = page.more;
                             let end = self.shelf.lists.len() as f32 - self.shelf.capacity;
                             self.shelf.scroll.loaded(end.max(0.));
@@ -1148,6 +1182,7 @@ impl App {
                 Ok(Reply::Renewed) => self.tell("Spotify izinleri yenilendi."),
                 Ok(Reply::Deleted(id)) => {
                     self.shelf.lists.retain(|v| v.uri != id);
+                    self.shelf.heard.retain(|v| v.uri != id);
                     self.shelf.recent.retain(|v| *v != id);
                     if self.shelf.last_played.as_ref() == Some(&id) {
                         self.shelf.last_played = None;
@@ -1241,7 +1276,7 @@ impl App {
                     self.shelf.info_pending = false;
                     if let Some(item) = item.filter(|v| self.shelf.recent.contains(&v.uri)) {
                         self.covers.load(std::slice::from_ref(&item), false);
-                        self.shelf.add_lists(&[item]);
+                        self.shelf.add_info(item);
                         if self.view == View::Lists {
                             self.items.clone_from(&self.shelf.lists);
                         }
@@ -3318,14 +3353,94 @@ mod tests {
         app.observe_playlist(&p);
         assert_eq!(app.shelf.scroll.at, 2.);
         assert_eq!(app.shelf.recent, ["4", "9", "8", "7", "6", "5", "3", "2"]);
-        assert_eq!(app.shelf.lists[0].uri, "4");
+        assert!(app.shelf.lists.is_empty());
+        assert_eq!(app.shelf.heard.len(), 8);
+        assert_eq!(app.shelf.recent_lists()[0].uri, "4");
         app.shelf.add_lists(&[Item {
             uri: "4".into(),
             title: "Güncel".into(),
             ..Default::default()
         }]);
         assert_eq!(app.shelf.lists[0].title, "Güncel");
-        assert_eq!(app.shelf.lists.len(), 10);
+        assert_eq!(app.shelf.lists.len(), 1);
+        assert_eq!(app.shelf.heard.len(), 7);
+    }
+    #[test]
+    fn heard_lists_stay_out_of_the_library() {
+        let named = |id: &str| Item {
+            uri: id.into(),
+            title: format!("Ad {id}"),
+            artist: "Sahip".into(),
+            ..Default::default()
+        };
+        let mut app = App::new(null_mut(), null_mut());
+        let (tx, commands) = mpsc::sync_channel(16);
+        let (responses, inbox) = mpsc::channel();
+        app.web = tx;
+        app.inbox = inbox;
+        app.solo.mode = Mode::Ready;
+        // A restored session only knows the ids.
+        responses
+            .send((
+                true,
+                Command::Restore,
+                Ok(Reply::Connected(
+                    "Ada".into(),
+                    vec!["late".into()],
+                    false,
+                    String::new(),
+                )),
+                true,
+            ))
+            .unwrap();
+        app.tick();
+        let page = |app: &mut App, offset: u32, ids: &[&str], more| {
+            let cmd = commands.try_iter().last().unwrap();
+            assert!(matches!(cmd, Command::Browse(View::Lists, n) if n == offset));
+            let items = ids.iter().map(|id| named(id)).collect();
+            responses
+                .send((true, cmd, Ok(Reply::Page(Page { items, more })), true))
+                .unwrap();
+            app.tick();
+        };
+        let info = |app: &mut App, id: &str| {
+            let cmd = commands.try_iter().last().unwrap();
+            assert!(matches!(&cmd, Command::PlaylistInfo(v) if v == id));
+            responses
+                .send((true, cmd, Ok(Reply::PlaylistInfo(Some(named(id)))), true))
+                .unwrap();
+            app.tick();
+        };
+        let library =
+            |app: &App| -> Vec<String> { app.shelf.lists.iter().map(|v| v.uri.clone()).collect() };
+        page(&mut app, 0, &["own"], true);
+        // A library list from a later page has its name before that page.
+        info(&mut app, "late");
+        assert_eq!(library(&app), ["own"]);
+        assert_eq!(app.shelf.recent_lists()[0].title, "Ad late");
+        app.fetch_shelf(LIMIT);
+        page(&mut app, LIMIT, &["late"], false);
+        assert_eq!(library(&app), ["late", "own"]);
+        assert!(app.shelf.heard.is_empty());
+        app.observe_playlist(&Player {
+            playing: true,
+            context: "spotify:playlist:foreign".into(),
+            ..Default::default()
+        });
+        app.tick();
+        info(&mut app, "foreign");
+        app.fetch_shelf(0);
+        page(&mut app, 0, &["own"], true);
+        assert_eq!(library(&app), ["own"]);
+        app.navigate(View::Lists, 0);
+        assert_eq!(app.items, app.shelf.lists);
+        let recent: Vec<_> = app
+            .shelf
+            .recent_lists()
+            .into_iter()
+            .map(|v| v.title)
+            .collect();
+        assert_eq!(recent, ["Ad foreign", "Ad late"]);
     }
     #[test]
     fn shelf_paging_is_independent_of_open_playlist() {

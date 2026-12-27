@@ -92,7 +92,7 @@ impl App {
         self.editor.busy = self.send(Command::WritePlaylist(self.editor.draft.clone()));
     }
     pub(super) fn written(&mut self, mut item: Item, ok: bool) {
-        if let Some(old) = self.shelf.lists.iter().find(|i| i.uri == item.uri) {
+        if let Some(old) = self.shelf.find(&item.uri) {
             item.artist.clone_from(&old.artist)
         }
         item.art.clone_from(&self.editor.art);

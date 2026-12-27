@@ -155,12 +155,7 @@ impl App {
         if artists.iter().any(|a| !a.art.is_empty()) {
             self.track_covers.load(&artists, false);
         }
-        let lists: Vec<Item> = self
-            .shelf
-            .recent
-            .iter()
-            .filter_map(|id| self.shelf.lists.iter().find(|v| &v.uri == id).cloned())
-            .collect();
+        let lists = self.shelf.recent_lists();
         let mut rows = Vec::new();
         if !artists.is_empty() {
             rows.push(Row::Heading("Son dinlediğin sanatçılar"));

@@ -623,12 +623,7 @@ impl App {
     }
     fn home(&mut self, c: &mut Canvas, w: i32, h: i32) {
         let width = w - X - 32;
-        let lists: Vec<_> = self
-            .shelf
-            .recent
-            .iter()
-            .filter_map(|id| self.shelf.lists.iter().find(|v| v.uri == *id).cloned())
-            .collect();
+        let lists = self.shelf.recent_lists();
         if !lists.is_empty() && (!self.show_tracks || self.history.len() < 2) {
             self.recent_cards(c, width, h, &lists);
             return;
