@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'arac.dart';
 import 'jam_sayfasi.dart';
 import 'manzaralar.dart';
 import 'oynatici.dart';
@@ -836,6 +837,14 @@ class AyarSayfasi extends StatelessWidget {
       builder: (context, _) => ListView(
         children: [
           _GuncellemeKarti(o),
+          ListTile(
+            leading: const Icon(Icons.directions_car),
+            title: const Text('Araç görseli'),
+            subtitle: Text(o.en == 0 ? '${o.radyo.ad} · Otomatik' : '${o.radyo.ad} · ${o.en} × ${o.boy}'),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => AracAyari(o)),
+            ),
+          ),
           const _Bolum('Tema'),
           TemaSecici(o),
           const _Bolum('Renkler'),

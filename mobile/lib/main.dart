@@ -36,6 +36,9 @@ void main() {
     Spotify(GuvenliKasa()),
     spotifyAc: spotifyUygulamasiniAc,
   );
+  if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.detached) {
+    oynatici.gorunurluk(false);
+  }
   unawaited(oynatici.basla());
   runApp(Uygulama(oynatici: oynatici));
 }

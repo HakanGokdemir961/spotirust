@@ -6,53 +6,89 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import kotlin.concurrent.thread
 
-/** Dart tarafının Android'e özgü işleri. Yöntemler `lib/yerel.dart` ile aynı. */
-class MainActivity : FlutterActivity() {
-    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
-        super.configureFlutterEngine(flutterEngine)
-        val kanal = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "spotirust")
-        OynaticiServisi.dinleyici = { komut, konum ->
-            kanal.invokeMethod("komut", mapOf("ad" to komut, "konum" to konum))
-        }
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import io.flutter.embedding.engine.dart.DartExecutor
+
+// Araç önce bağlansa da telefonla aynı Spotify oturumunu ve Dart motorunu kullanır.
+object Motor {
+    var ekran: MainActivity? = null
+    private val ana = Handler(Looper.getMainLooper())
+    private var motor: FlutterEngine? = null
+    lateinit var kanal: MethodChannel
+
+    fun al(baglam: Context): FlutterEngine {
+        motor?.let { return it }
+        val context = baglam.applicationContext
+        val yeni = FlutterEngine(context)
+        motor = yeni
+        kanal = MethodChannel(yeni.dartExecutor.binaryMessenger, "spotirust")
+        dinle(context)
+        yeni.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
+        return yeni
+    }
+
+    fun komut(ad: String, konum: Long = 0) {
+        kanal.invokeMethod("komut", mapOf("ad" to ad, "konum" to konum))
+    }
+
+    private fun dinle(context: Context) {
         kanal.setMethodCallHandler { cagri, yanit ->
             when (cagri.method) {
+                "aracDurum" -> {
+                    val durum = cagri.arguments<Map<String, Any?>>()
+                    OynaticiServisi.aracDurum(durum)
+                    Radyo.durum(context, durum)
+                    yanit.success(null)
+                }
+                "panel" -> {
+                    Radyo.ayarla(context, cagri.arguments()!!)
+                    yanit.success(null)
+                }
                 "baglan" -> Uzaktan.baglan(
-                    this,
+                    ekran ?: context,
                     cagri.argument<String>("kimlik")!!,
                     cagri.argument<String>("donus")!!,
                     cagri.argument<Boolean>("sor") == true,
                 ) { yanit.success(it) }
-                "uyandir" -> yanit.success(Uzaktan.calTusu(this))
+                "uyandir" -> yanit.success(Uzaktan.calTusu(context))
                 "cal" -> Uzaktan.cal(cagri.argument<String>("uri")!!) { yanit.success(it) }
-                "spotifyVar" -> yanit.success(Uzaktan.yuklu(this))
-                "bildirim" -> yanit.success(OynaticiServisi.goster(this, cagri.arguments()!!))
+                "spotifyVar" -> yanit.success(Uzaktan.yuklu(context))
+                "bildirim" -> yanit.success(OynaticiServisi.goster(context, cagri.arguments()!!))
                 "bildirimiKapat" -> {
-                    OynaticiServisi.kapat(this)
+                    OynaticiServisi.kapat(context)
                     yanit.success(null)
                 }
                 "surum" -> thread {
-                    val ozet = runCatching { Kurulum.ozet(File(applicationInfo.sourceDir)) }.getOrNull()
-                    val ad = packageManager.getPackageInfo(packageName, 0).versionName
-                    runOnUiThread { yanit.success(mapOf("ad" to ad, "ozet" to ozet)) }
+                    val ozet = runCatching { Kurulum.ozet(File(context.applicationInfo.sourceDir)) }.getOrNull()
+                    val ad = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                    ana.post { yanit.success(mapOf("ad" to ad, "ozet" to ozet)) }
                 }
-                "klasor" -> yanit.success(File(cacheDir, "guncelleme").path)
-                "kur" -> yanit.success(Kurulum.kur(this, File(cagri.argument<String>("dosya")!!)))
+                "klasor" -> yanit.success(File(context.cacheDir, "guncelleme").path)
+                "kur" -> yanit.success(ekran?.let { Kurulum.kur(it, File(cagri.argument<String>("dosya")!!)) } ?: "hata")
                 else -> yanit.notImplemented()
             }
         }
     }
 
-    /** Spotify, Spotirust ekranda değilken yalnızca bizim için açık tutulmaz. */
+}
+
+class MainActivity : FlutterActivity() {
+    override fun provideFlutterEngine(context: Context): FlutterEngine {
+        Motor.ekran = this
+        return Motor.al(context)
+    }
+
+    override fun shouldDestroyEngineWithHost() = false
+
     override fun onStop() {
         super.onStop()
         Uzaktan.birak()
     }
 
     override fun onDestroy() {
-        if (isFinishing) {
-            OynaticiServisi.dinleyici = null
-            OynaticiServisi.kapat(this)
-        }
+        if (Motor.ekran === this) Motor.ekran = null
         super.onDestroy()
     }
 }

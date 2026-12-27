@@ -82,6 +82,14 @@ Spotirust en fazla sekiz liste kimliğini şifreli Web API oturumuyla birlikte s
 
 ## Android
 
+### Android Auto denemesi
+
+Önce park hâlinde telefonda oturum aç ve Spotify’da müzik çal. Android Auto uygulama listesinde sunuluyorsa Spotirust Auto’yu seç. Medya ekranı sistem tarafından çizilir. Bağlanınca varsayılan uygulama değişmez. GitHub’dan kurulan paket her araçta görünmeyebilir.
+
+Widget destekleyen sistemlerde Spotirust Radyo paneli ayrıca eklenebilir. **Ayarlar → Araç görseli** altında otomatik boyut, hazır oranlar, özel en ve boy ile tema rengi seçilebilir. Bunlar yalnızca paneli etkiler. Yunuslar sabit karedir. Video oynatılmaz.
+
+Deneme paketi `com.spotirust.mobile.auto` ayrı kurulur. Test imzası her derlemede değişebilir. Arka planda Spotify’ı uyandırma izni için aşağıdaki Android paket kaydında deneme paketini ve onun imza parmak izini kullan. Normal APK güncellemesi bu pakete uygulanmaz.
+
 `mobile` klasöründeki uygulama telefondaki Spotify uygulamasını yönetir, sesi kendisi çalmaz. Spotify uygulaması ve Premium gerekir. Arama, kitaplık, sanatçı ve albüm sayfaları, sıra, cihaz seçimi, Jam ve masaüstündeki temaların hepsi vardır. Oturum, Android Keystore ile şifrelenerek yalnızca telefonda saklanır.
 
 Giriş, masaüstündekiyle aynı Client ID ve yönlendirme adresini kullanır. Tarayıcıda izinleri onayladıktan sonra Spotirust'a dön.

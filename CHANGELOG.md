@@ -1,5 +1,9 @@
 # Sürüm notları
 
+## Android Auto denemesi
+
+- Android Auto medya kataloğu, oynatma kontrolleri ve widget destekleyen ekranlar için sabit radyo paneli eklendi. Ayarlar → Araç görseli bölümünde oran ve renk seçilebilir.
+
 ## v0.8.2
 
 ### Şarkı sözleri

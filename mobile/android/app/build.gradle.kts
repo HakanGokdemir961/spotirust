@@ -24,6 +24,12 @@ android {
 
     defaultConfig {
         applicationId = "com.spotirust.mobile"
+        val deneme = System.getenv("SPOTIRUST_AUTO_PREVIEW") == "true"
+        if (deneme) {
+            applicationIdSuffix = ".auto"
+            versionNameSuffix = "-auto"
+        }
+        manifestPlaceholders["uygulamaAdi"] = if (deneme) "Spotirust Auto" else "Spotirust"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
