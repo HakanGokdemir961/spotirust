@@ -25,47 +25,371 @@ pub(super) fn sprite(
     }
 }
 
-/// Glove with the web shooter; the forearm comes up from the window's edge.
-const ARM: [&str; 38] = [
-    "................oooo........",
-    "..............oorrrroooooo..",
-    ".............orrrrrrrrrrrrro",
-    "............orrdrrrrrroooooo",
-    "...........orrrrdrrroo......",
-    "..........orrrrrrdrrrro.....",
-    ".........orrdrrrrdorrdo.....",
-    ".........orrrdrrrrdooo......",
-    "........orrrrrdrrrdrrrro....",
-    "........orrrrrrrrrdorrdo....",
-    ".......orrdrrrrrrrrdoooooo..",
-    ".......orrrdrrrrrrrrrrrrrro.",
-    "......ossorrrrrrrrrrooooooo.",
-    "......osssoorrrrrooo........",
-    ".....orosswwoooooo..........",
-    ".....orrosso................",
-    "....orrrrooo................",
-    "....ordrrro.................",
-    "....orrrrro.................",
-    "....orrdrro.................",
-    "....orrrrro.................",
-    "....ooooooo.................",
-    "....obbbbbo.................",
-    "....obnbbbo.................",
-    "....obbbbbo.................",
-    "....obbbnbo.................",
-    "....obbbbbo.................",
-    "....obnbbbo.................",
-    "....obbbbbo.................",
-    "....obbbnbo.................",
-    "....obbbbbo.................",
-    "....obnbbbo.................",
-    "....obbbbbo.................",
-    "....obbbnbo.................",
-    "....obbbbbo.................",
-    "....obnbbbo.................",
-    "....obbbbbo.................",
-    "....obbbnbo.................",
-];
+const SPIDER_INK: u32 = 0x100e21;
+const WEB_OUTLET: (f32, f32) = (7.5, 1.2);
+
+/// Drawn in logical pixels around the left end of the rail.
+fn spider_arm(c: &Canvas, (x, y): (f32, f32)) {
+    let at = |(dx, dy)| (x + dx, y + dy);
+    let shape = |points: &[(f32, f32)], color| {
+        let points: Vec<_> = points.iter().copied().map(at).collect();
+        c.polygon(&points, color, 100);
+    };
+    let line = |points: &[(f32, f32)], width, color| {
+        for pair in points.windows(2) {
+            c.stroke(at(pair[0]), at(pair[1]), width, color);
+        }
+    };
+
+    // One silhouette from the sleeve to the fingertips. The gaps above the
+    // curled fingers and beside the thumb do most of the work at 1x.
+    shape(
+        &[
+            (-7.3, 22.),
+            (-5.8, 12.4),
+            (-3.8, 5.),
+            (-1.6, -1.6),
+            (0.6, -6.5),
+            (-2.5, -9.1),
+            (-3.4, -11.),
+            (-2.9, -12.6),
+            (-1.6, -13.2),
+            (0.3, -12.9),
+            (5.9, -9.7),
+            (10.2, -10.9),
+            (15., -12.7),
+            (25.7, -15.2),
+            (29.4, -15.6),
+            (31., -14.9),
+            (31.5, -13.5),
+            (30.7, -12.3),
+            (29.4, -11.7),
+            (19.2, -9.5),
+            (20.6, -8.9),
+            (21.8, -7.8),
+            (21.8, -6.8),
+            (26.7, -7.7),
+            (28.7, -7.3),
+            (29.8, -6.1),
+            (29.6, -4.6),
+            (28.3, -3.7),
+            (17.2, -1.7),
+            (13.8, 0.2),
+            (9.2, 0.8),
+            (7.9, 3.5),
+            (7., 11.8),
+            (6.9, 22.),
+        ],
+        SPIDER_INK,
+    );
+    shape(
+        &[
+            (-6.1, 22.),
+            (-4.6, 12.6),
+            (-2.4, 5.1),
+            (6.9, 5.5),
+            (5.8, 12.),
+            (5.7, 22.),
+        ],
+        0x2858ab,
+    );
+    shape(
+        &[
+            (-6.1, 22.),
+            (-4.6, 12.6),
+            (-2.4, 5.1),
+            (0.5, 8.7),
+            (-2.8, 16.5),
+            (-3.7, 22.),
+        ],
+        0x4a92e2,
+    );
+    shape(
+        &[
+            (5.7, 22.),
+            (5.8, 12.),
+            (6.9, 5.5),
+            (3.9, 9.2),
+            (3.1, 15.),
+            (3.6, 22.),
+        ],
+        0x1c326b,
+    );
+    // The glove sweeps across the cuff and back into the bent wrist.
+    shape(
+        &[
+            (-4.5, 12.4),
+            (-2.7, 5.4),
+            (-0.5, -1.3),
+            (2.3, -6.6),
+            (-1.5, -9.8),
+            (-2.1, -11.),
+            (-1.7, -11.9),
+            (-0.5, -11.9),
+            (0.9, -11.3),
+            (5.7, -8.3),
+            (10.6, -9.7),
+            (15.4, -11.6),
+            (26., -14.1),
+            (29.2, -14.4),
+            (30.1, -14.1),
+            (30.2, -13.6),
+            (29.3, -12.9),
+            (18.2, -10.5),
+            (17.7, -9.),
+            (20.3, -8.1),
+            (20.7, -7.4),
+            (20.3, -6.8),
+            (18.7, -5.2),
+            (26.8, -6.6),
+            (28.2, -6.2),
+            (28.5, -5.5),
+            (27.8, -4.9),
+            (16.7, -2.8),
+            (13.5, -1.),
+            (8.4, -0.2),
+            (6.7, 3.4),
+            (6.2, 8.6),
+            (2.6, 11.),
+            (-1., 12.1),
+        ],
+        0xf34050,
+    );
+    shape(
+        &[
+            (-4.5, 12.4),
+            (-1.5, 9.8),
+            (2.1, 9.2),
+            (3.1, 3.),
+            (5.4, -1.7),
+            (10.8, -3.),
+            (16.1, -5.),
+            (26.8, -6.6),
+            (28.2, -6.2),
+            (28.5, -5.5),
+            (27.8, -4.9),
+            (16.7, -2.8),
+            (13.5, -1.),
+            (8.4, -0.2),
+            (6.7, 3.4),
+            (6.2, 8.6),
+            (2.6, 11.),
+            (-1., 12.1),
+        ],
+        0xaa1f3d,
+    );
+    shape(
+        &[
+            (0.1, -0.1),
+            (3.4, -6.4),
+            (-1.3, -10.9),
+            (0.2, -11.),
+            (5.4, -7.2),
+            (10.3, -8.7),
+            (15.5, -11.1),
+            (26.8, -13.7),
+            (29.1, -13.8),
+            (24.7, -12.5),
+            (15.5, -10.),
+            (10.9, -7.1),
+            (5.3, -5.7),
+            (2.7, -3.),
+        ],
+        0xff8a89,
+    );
+
+    shape(
+        &[
+            (19., -4.6),
+            (22.2, -5.9),
+            (26.8, -6.4),
+            (28.2, -5.9),
+            (25.3, -5.5),
+        ],
+        0xff7279,
+    );
+
+    // The folded middle and ring fingers sit on top of the palm.
+    shape(
+        &[
+            (12.1, -8.7),
+            (17.8, -10.5),
+            (17.7, -9.),
+            (20.5, -8.2),
+            (20.8, -7.4),
+            (20.1, -6.1),
+            (17.2, -4.6),
+            (13.2, -4.5),
+            (12.5, -5.8),
+            (11.8, -7.1),
+        ],
+        0x6e1935,
+    );
+    shape(
+        &[
+            (12.9, -8.1),
+            (16.8, -9.5),
+            (16.8, -8.4),
+            (15.7, -7.5),
+            (14.4, -6.9),
+            (13.3, -7.),
+        ],
+        0xff6670,
+    );
+    shape(
+        &[
+            (14.7, -5.9),
+            (17.9, -7.7),
+            (19.5, -7.6),
+            (19.9, -7.1),
+            (18.8, -6.1),
+            (16.6, -5.2),
+        ],
+        0xe63c53,
+    );
+
+    // The longitudinal threads fan out from the palm. Cross threads bow
+    // towards the palm between those spokes.
+    for path in [
+        &[
+            (-3.3, 10.6),
+            (-1.7, 6.4),
+            (0.4, 2.4),
+            (3.2, -1.5),
+            (6.6, -4.9),
+        ][..],
+        &[(0.2, 11.1), (1.9, 7.4), (3.8, 3.2), (6.6, -4.9), (7., -8.3)],
+        &[(4.5, 9.6), (4.6, 7.1), (5.5, 3.), (6.6, -4.9), (11.4, -8.7)],
+        &[
+            (-3.4, 8.2),
+            (-2.7, 8.3),
+            (-2.2, 7.9),
+            (-0.7, 8.7),
+            (1., 8.5),
+            (1.9, 7.4),
+            (3.2, 7.8),
+            (4.6, 7.1),
+            (5.9, 7.2),
+        ],
+        &[
+            (-2., 3.3),
+            (-1.4, 4.5),
+            (-0.4, 4.),
+            (0.7, 5.1),
+            (1.8, 5.),
+            (3.1, 4.8),
+            (4.2, 5.1),
+            (5.1, 4.6),
+            (6.3, 4.6),
+        ],
+        &[
+            (-0.3, -1.),
+            (0.4, 0.8),
+            (1.7, 0.6),
+            (2.4, 1.9),
+            (3.4, 1.7),
+            (4.5, 1.2),
+            (5.2, 1.5),
+            (6., 0.8),
+            (7.1, 0.4),
+        ],
+        &[
+            (2., -4.6),
+            (3., -3.4),
+            (5., -3.3),
+            (5.4, -2.),
+            (6.3, -2.2),
+            (7.4, -1.9),
+            (9., -2.3),
+        ],
+        &[
+            (3.7, -7.5),
+            (4.8, -6.1),
+            (6.7, -6.1),
+            (7.9, -5.5),
+            (9.3, -6.9),
+            (11.4, -7.1),
+        ],
+        &[(22.3, -13.1), (22.9, -11.7)],
+        &[(25.7, -13.8), (26.2, -12.6)],
+        &[(24.7, -6.1), (24.9, -4.8)],
+    ] {
+        line(path, 0.72, 0x66152f);
+    }
+    line(
+        &[(-4.5, 12.4), (-1., 12.1), (2.6, 11.), (6.2, 8.6)],
+        0.8,
+        SPIDER_INK,
+    );
+
+    // A little steel nozzle on the underside of the wrist.
+    shape(
+        &[
+            (5.1, -0.5),
+            (8.5, -0.3),
+            (9.2, 0.6),
+            (8.7, 2.2),
+            (5.6, 3.),
+            (4.6, 2.),
+        ],
+        SPIDER_INK,
+    );
+    shape(
+        &[(5.7, 0.2), (8.4, 0.3), (8.4, 1.5), (5.8, 2.1), (5.4, 1.7)],
+        0x7792ae,
+    );
+    let outlet = at(WEB_OUTLET);
+    c.disc(outlet.0, outlet.1, 0.65, 0xe1edf9, 100);
+}
+
+fn spider_web(c: &Canvas, (x, y): (f32, f32), n: i32, hot: bool) {
+    if n == 0 {
+        return;
+    }
+    let end = n as f32;
+    let tip = (x + end, y);
+    let (outlet, height) = WEB_OUTLET;
+    if end > outlet {
+        let length = end - outlet;
+        let steps = (length / 2.).ceil() as usize;
+        // Fill each whole ribbon in one call. The braid narrows into the
+        // shooter and the leading point, even on very short runs.
+        let mut ribbon = Vec::with_capacity((steps + 1) * 2);
+        for (side, color) in [(-1., 0x9eb9d8), (1., 0xeaf6ff)] {
+            let point = |i, edge: f32| {
+                let t = i as f32 / steps as f32;
+                let dx = t * length;
+                let spread = (dx.min(length - dx) / 13.).min(1.);
+                let wave = (dx * 0.20).sin() * 1.35 * spread;
+                let base = height * (1. - dx / length.min(9.)).max(0.);
+                (x + outlet + dx, y + base + side * wave + edge)
+            };
+            ribbon.extend((0..=steps).map(|i| point(i, -0.51)));
+            ribbon.extend((0..=steps).rev().map(|i| point(i, 0.51)));
+            c.polygon(&ribbon, color, 100);
+            ribbon.clear();
+        }
+    }
+
+    let reach = (if hot { 6.8 } else { 5.3 }) * (end / 19.).min(1.);
+    let (tx, ty) = tip;
+    c.polygon(
+        &[
+            (tx - reach, ty),
+            (tx - 0.31 * reach, ty - 0.24 * reach),
+            (tx + 0.14 * reach, ty - 0.79 * reach),
+            (tx + 0.32 * reach, ty - 0.24 * reach),
+            (tx + reach, ty),
+            (tx + 0.31 * reach, ty + 0.22 * reach),
+            (tx - 0.15 * reach, ty + 0.73 * reach),
+            (tx - 0.34 * reach, ty + 0.24 * reach),
+        ],
+        0xf1faff,
+        100,
+    );
+    c.disc(tx, ty, (reach * 0.27).max(0.75), 0xffffff, 100);
+}
+
 /// The retrowave car from the side.
 const COUPE: [&str; 11] = [
     "..........hhhhhhhhh.................",
@@ -144,47 +468,9 @@ pub(in crate::ui) fn progress(
             sea::swim(c, inside(44), y - 14 + bob, 1, &sea::SMALL);
         }
         MiniTheme::Spider => {
-            // The web leaves the shooter at the wrist.
-            let start = x + 6;
-            if loaded && n > 8 {
-                let end = x + n;
-                for i in 0..end - start {
-                    let a = i as f32 * 0.42;
-                    // The strands part at the shooter and meet at the tip.
-                    let wide = 2.2 * ((end - start - i) as f32 / 12.).min(1.);
-                    let dy = (a.sin() * wide).round() as i32;
-                    c.fill(Rect(start + i, y + dy, 1, 1), 0xffffff);
-                    c.fill(Rect(start + i, y - dy, 1, 1), 0xa9c4dc);
-                    if i % 15 == 7 {
-                        c.fill(Rect(start + i, y - 2, 1, 5), 0xd9e7f5);
-                    }
-                }
-                let reach = if hot { 7. } else { 5.5 };
-                let tip = (end as f32, y as f32 + 0.5);
-                for k in 0..8 {
-                    let a = k as f32 * std::f32::consts::TAU / 8. + 0.2;
-                    let r = if k % 2 == 0 { reach } else { reach * 0.65 };
-                    c.stroke(
-                        tip,
-                        (tip.0 + r * a.cos(), tip.1 + r * a.sin()),
-                        1.3,
-                        0xeef8ff,
-                    );
-                }
-                c.disc(tip.0, tip.1, 2.3, 0xffffff, 100);
-            }
-            sprite(c, (x - 5, y - 14), 1, &ARM, |k| {
-                Some(match k {
-                    b'o' => 0x0a0b16,
-                    b'r' => 0xff484f,
-                    b'd' => 0xb7213c,
-                    b'b' => 0x2f7fc4,
-                    b'n' => 0x1f5a94,
-                    b's' => 0x8d9bb0,
-                    b'w' => 0xffffff,
-                    _ => return None,
-                })
-            });
+            let origin = (x as f32, y as f32);
+            spider_arm(c, origin);
+            spider_web(c, origin, n, hot);
         }
         MiniTheme::Winamp => {
             c.fill(Rect(x - 2, y - 6, w + 4, 12), 0x0e0d19);
