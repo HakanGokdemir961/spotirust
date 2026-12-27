@@ -537,6 +537,70 @@ impl<'a> Canvas<'a> {
     }
     /// Filled shape with smooth edges in both windows, `percent` opaque.
     pub fn polygon(&self, points: &[(f32, f32)], color: u32, percent: u32) {
+        self.paint_polygon(points, color, |g, brush, points, _| unsafe {
+            let argb = ((255 * percent / 100) << 24) | self.theme.color(color);
+            GdipSetSolidFillColor(brush.cast(), argb) == 0
+                && GdipFillPolygon(
+                    g,
+                    brush,
+                    points.as_ptr(),
+                    points.len() as i32,
+                    FillModeWinding,
+                ) == 0
+        });
+    }
+
+    /// Smooth polygon filled by a vertical gradient with stops from 0 to 1.
+    pub fn shaded_polygon<const N: usize>(&self, points: &[(f32, f32)], stops: [(f32, u32); N]) {
+        let colors = stops.map(|(_, color)| 0xff000000 | self.theme.color(color));
+        let positions = stops.map(|(position, _)| position);
+        self.paint_polygon(points, stops[0].1, |g, solid, points, bounds| unsafe {
+            let Rect(x, y, w, h) = bounds;
+            let area = windows_sys::Win32::Graphics::GdiPlus::Rect {
+                X: x - 1,
+                Y: y - 1,
+                Width: w + 2,
+                Height: h + 2,
+            };
+            let mut brush = null_mut();
+            if GdipCreateLineBrushFromRectI(
+                &area,
+                colors[0],
+                colors[N - 1],
+                LinearGradientModeVertical,
+                WrapModeTile,
+                &mut brush,
+            ) != 0
+            {
+                return GdipFillPolygon(
+                    g,
+                    solid,
+                    points.as_ptr(),
+                    points.len() as i32,
+                    FillModeWinding,
+                ) == 0;
+            }
+            let preset =
+                GdipSetLinePresetBlend(brush, colors.as_ptr(), positions.as_ptr(), N as i32);
+            let fill = if preset == 0 { brush.cast() } else { solid };
+            let ok = GdipFillPolygon(
+                g,
+                fill,
+                points.as_ptr(),
+                points.len() as i32,
+                FillModeWinding,
+            ) == 0;
+            GdipDeleteBrush(brush.cast());
+            ok
+        });
+    }
+
+    fn paint_polygon(
+        &self,
+        points: &[(f32, f32)],
+        color: u32,
+        paint: impl FnOnce(*mut GpGraphics, *mut GpBrush, &[PointF], Rect) -> bool,
+    ) {
         let unit = self.scale.0 as f32 / 96.;
         let points: Vec<_> = points
             .iter()
@@ -556,20 +620,13 @@ impl<'a> Canvas<'a> {
             edge(f32::max, f32::MIN, |p| p.X),
             edge(f32::max, f32::MIN, |p| p.Y),
         );
-        if self.hidden(Rect(left, top, right - left + 1, bottom - top + 1)) {
+        let bounds = Rect(left, top, right - left + 1, bottom - top + 1);
+        if self.hidden(bounds) {
             return;
         }
         self.brush(color, |g, brush| unsafe {
-            let argb = ((255 * percent / 100) << 24) | self.theme.color(color);
             GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
-            GdipSetSolidFillColor(brush.cast(), argb) == 0
-                && GdipFillPolygon(
-                    g,
-                    brush,
-                    points.as_ptr(),
-                    points.len() as i32,
-                    FillModeWinding,
-                ) == 0
+            paint(g, brush, &points, bounds)
         });
     }
     pub fn disc(&self, x: f32, y: f32, r: f32, color: u32, percent: u32) {

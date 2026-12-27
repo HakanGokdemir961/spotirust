@@ -8,7 +8,16 @@ const RED: u32 = 0xff3b30;
 const DASH: u32 = 0x0a0e17;
 const ORANGE: u32 = 0xff6a1a;
 
-/// Side view facing right on a grid of 430 by 130, wheels on the ground.
+type Point = (f32, f32);
+
+const CAR_LENGTH: f32 = 430.;
+const REAR_AXLE: f32 = 78.;
+const FRONT_AXLE: f32 = 340.;
+const TYRE: f32 = 34.;
+const TAIL_LAMP: Point = (16., 74.);
+const HEAD_LAMP: Point = (412., 59.);
+
+/// Right-facing profile. Heights are measured up from the tyre contact patches.
 struct Car {
     x: f32,
     ground: f32,
@@ -17,166 +26,375 @@ struct Car {
     pitch: f32,
 }
 impl Car {
-    fn at(&self, (x, y): (f32, f32)) -> (f32, f32) {
-        let (dx, dy) = (x - 84., y - 30.);
+    fn at(&self, (x, y): Point) -> Point {
+        let (dx, dy) = (x - REAR_AXLE, y - TYRE);
         let (s, k) = self.pitch.sin_cos();
-        let (rx, ry) = (84. + dx * k - dy * s, 30. + dx * s + dy * k);
+        let (rx, ry) = (REAR_AXLE + dx * k - dy * s, TYRE + dx * s + dy * k);
         (self.x + rx * self.size, self.ground - ry * self.size)
     }
-    fn part(&self, c: &Canvas, points: &[(f32, f32)], color: u32) {
-        let points: Vec<_> = points.iter().map(|p| self.at(*p)).collect();
+
+    fn part(&self, c: &Canvas, points: &[Point], color: u32) {
+        let points: Vec<_> = points.iter().map(|&p| self.at(p)).collect();
         c.polygon(&points, color, 100);
     }
+
+    // Cubic segments, each given as two control points and an end point.
+    fn outline(&self, start: Point, curves: &[[Point; 3]]) -> Vec<Point> {
+        let steps = if self.size < 0.15 { 4 } else { 8 };
+        let mut points = Vec::with_capacity(1 + curves.len() * steps);
+        let mut a = start;
+        points.push(self.at(a));
+        for &[b, d, end] in curves {
+            for i in 1..=steps {
+                let t = i as f32 / steps as f32;
+                let u = 1. - t;
+                let blend = |a, b, d, e| {
+                    u * u * u * a + 3. * u * u * t * b + 3. * u * t * t * d + t * t * t * e
+                };
+                points.push(self.at((blend(a.0, b.0, d.0, end.0), blend(a.1, b.1, d.1, end.1))));
+            }
+            a = end;
+        }
+        points
+    }
+
+    fn panel(&self, c: &Canvas, start: Point, curves: &[[Point; 3]], color: u32) {
+        c.polygon(&self.outline(start, curves), color, 100);
+    }
+
     fn draw(&self, c: &Canvas, turn: f32, paint: u32) {
-        let shade = mix(paint, 0x14060a, 42);
-        let light = mix(paint, 0xffffff, 38);
-        let dark = 0x080b12;
-        // Wing on two struts behind the hatch.
-        for x in [20., 44.] {
+        let small = self.size < 0.15;
+        let shade = mix(paint, 0x200f25, 40);
+        let sill = mix(paint, 0x161322, 64);
+        let light = mix(paint, 0xffe4cc, 38);
+        let trim = 0x10141e;
+
+        // Feather the contact shadow without pitching it with the chassis.
+        for (rx, ry, opacity) in [(219., 9., 20), (205., 6., 27), (177., 3.5, 38)] {
+            soft_oval(
+                c,
+                (self.x + CAR_LENGTH * 0.5 * self.size, self.ground),
+                (rx * self.size, ry * self.size),
+                0x05060a,
+                opacity,
+            );
+        }
+
+        // The spoiler sits just above the hatch lip on short, raked mounts.
+        for x in [21., 46.] {
             self.part(
                 c,
-                &[(x, 82.), (x + 7., 84.), (x + 3., 113.), (x - 3., 113.)],
+                &[(x, 85.), (x + 7., 87.), (x + 2., 109.), (x - 4., 109.)],
                 shade,
             );
         }
         self.part(
             c,
             &[
-                (-6., 121.),
-                (-4., 111.),
-                (54., 113.),
-                (58., 117.),
-                (50., 120.),
+                (7., 115.),
+                (12., 105.),
+                (57., 104.),
+                (66., 111.),
+                (60., 113.),
             ],
-            dark,
+            sill,
         );
         self.part(
             c,
-            &[(-6., 121.), (-5., 117.), (56., 116.5), (50., 120.)],
-            paint,
+            &[(7., 115.), (60., 113.), (66., 111.), (12., 110.)],
+            light,
         );
-        // One long arc from the tail over the roof down to the nose.
-        let body = [
-            (14., 14.),
-            (6., 26.),
-            (1., 46.),
-            (3., 64.),
-            (12., 82.),
-            (40., 93.),
-            (80., 106.),
-            (120., 117.),
-            (160., 123.),
-            (195., 124.),
-            (226., 119.),
-            (258., 106.),
-            (292., 88.),
-            (330., 82.),
-            (368., 73.),
-            (400., 60.),
-            (421., 45.),
-            (428., 32.),
-            (425., 14.),
-        ];
-        self.part(c, &body, paint);
-        // Shaded lower half, sill and front lip.
-        let lower = [
-            (14., 14.),
-            (6., 26.),
-            (1., 44.),
-            (120., 50.),
-            (290., 47.),
-            (423., 42.),
-            (428., 32.),
-            (425., 14.),
-        ];
-        self.part(c, &lower, shade);
-        self.part(c, &[(108., 8.), (108., 17.), (322., 17.), (322., 8.)], dark);
-        self.part(c, &[(372., 7.), (376., 15.), (436., 15.), (434., 7.)], dark);
-        // Shoulder light and the arches over both wheels.
-        self.part(
-            c,
+
+        // The hatch and roof share a tangent. The hood swells over the front
+        // axle, then rolls down into a short bumper with a nearly vertical face.
+        let body = self.outline(
+            (17., 14.),
             &[
-                (24., 84.),
-                (292., 86.),
-                (372., 70.),
-                (290., 81.),
-                (110., 76.),
+                [(7., 15.), (4., 23.), (3., 36.)],
+                [(0., 53.), (1., 68.), (10., 78.)],
+                [(17., 86.), (36., 89.), (54., 95.)],
+                [(102., 105.), (146., 130.), (200., 130.)],
+                [(234., 130.), (259., 104.), (280., 91.)],
+                [(307., 89.), (317., 95.), (345., 91.)],
+                [(374., 89.), (396., 80.), (412., 67.)],
+                [(426., 56.), (429., 45.), (428., 27.)],
+                [(428., 19.), (429., 14.), (430., 11.)],
+                [(428., 8.), (421., 7.), (414., 7.)],
+                [(313., 8.), (137., 8.), (17., 14.)],
+            ],
+        );
+
+        c.shaded_polygon(
+            &body,
+            [
+                (0., mix(paint, 0xffddbd, 24)),
+                (0.21, paint),
+                (0.36, mix(paint, 0xffd7ad, 28)),
+                (0.48, paint),
+                (0.72, shade),
+                (0.89, mix(paint, 0x211528, 31)),
+                (1., sill),
+            ],
+        );
+
+        // The rocker and bumper lip pick up a narrow reflection near the road.
+        self.panel(
+            c,
+            (15., 18.),
+            &[
+                [(76., 13.), (133., 15.), (186., 15.)],
+                [(264., 14.), (391., 11.), (429., 14.)],
+                [(429., 12.), (430., 12.), (430., 11.)],
+                [(428., 8.), (421., 7.), (414., 7.)],
+                [(309., 8.), (134., 8.), (17., 14.)],
+            ],
+            sill,
+        );
+        self.panel(
+            c,
+            (19., 72.),
+            &[
+                [(41., 84.), (64., 89.), (92., 88.)],
+                [(129., 88.), (148., 80.), (197., 80.)],
+                [(253., 80.), (299., 91.), (339., 87.)],
+                [(371., 86.), (391., 77.), (405., 69.)],
+                [(379., 79.), (362., 84.), (338., 84.)],
+                [(290., 87.), (250., 77.), (196., 78.)],
+                [(149., 78.), (123., 85.), (91., 85.)],
+                [(65., 85.), (37., 79.), (19., 72.)],
             ],
             light,
         );
-        for x in [84., 348.] {
-            let centre = self.at((x, 32.));
-            c.disc(centre.0, centre.1, 41. * self.size, dark, 100);
-        }
-        // Glass narrows to a point behind the door.
-        let glass = [
-            (92., 97.),
-            (126., 110.),
-            (162., 117.),
-            (196., 118.),
-            (222., 113.),
-            (250., 101.),
-            (274., 88.),
-            (180., 87.),
-        ];
-        self.part(c, &glass, 0x101a2b);
-        self.part(
-            c,
-            &[(204., 117.), (222., 113.), (250., 101.), (232., 101.)],
-            0x8fb4d6,
-        );
-        self.part(
-            c,
-            &[(166., 87.), (172., 87.), (166., 117.), (158., 116.)],
-            paint,
-        );
-        // Door cut, upright handle, mirror.
-        self.part(
-            c,
-            &[(276., 86.), (278., 86.), (270., 20.), (267., 20.)],
-            shade,
-        );
-        self.part(
-            c,
-            &[(158., 82.), (160., 82.), (152., 20.), (149., 20.)],
-            shade,
-        );
-        self.part(
-            c,
-            &[(163., 60.), (170., 60.), (173., 83.), (166., 83.)],
-            0xe6ebf2,
-        );
-        self.part(
-            c,
-            &[(246., 88.), (264., 88.), (262., 99.), (249., 99.)],
-            shade,
-        );
-        // Upright lamps at both ends.
-        self.part(
-            c,
-            &[(368., 71.), (392., 62.), (402., 45.), (388., 47.)],
-            0xfdf6d8,
-        );
-        self.part(
-            c,
-            &[(376., 65.), (390., 60.), (394., 50.), (386., 52.)],
-            0xffffff,
-        );
-        self.part(c, &[(3., 60.), (13., 81.), (25., 85.), (17., 58.)], RED);
-        for x in [84., 348.] {
-            let (px, py) = self.at((x, 32.));
-            let s = self.size;
-            c.disc(px, py, 34. * s, 0x05070b, 100);
-            c.disc(px, py, 27. * s, 0xb9c3cf, 100);
-            c.disc(px, py, 24. * s, 0x1b222e, 100);
-            for i in 0..5 {
-                let a = turn + i as f32 * std::f32::consts::TAU / 5.;
-                let tip = (px + 25. * s * a.cos(), py + 25. * s * a.sin());
-                c.stroke((px, py), tip, 7. * s, 0xd8e0ea);
+
+        if !small {
+            // Soft rolls in the sheet metal taper into the shoulder.
+            for (x, reach, peak) in [(REAR_AXLE, 57., 83.), (FRONT_AXLE, 52., 81.)] {
+                self.panel(
+                    c,
+                    (x - reach, 53.),
+                    &[
+                        [(x - 41., 74.), (x - 24., peak), (x, peak)],
+                        [(x + 27., peak), (x + 43., 67.), (x + reach, 49.)],
+                        [(x + 39., 65.), (x + 23., peak - 6.), (x, peak - 6.)],
+                        [(x - 24., peak - 6.), (x - 39., 70.), (x - reach, 53.)],
+                    ],
+                    mix(paint, 0xffd9ae, 16),
+                );
             }
-            c.disc(px, py, 6. * s, 0x8b97a6, 100);
+        }
+
+        // A single curved opening with a triangular quarter light behind the B-pillar.
+        self.panel(
+            c,
+            (112., 97.),
+            &[
+                [(127., 113.), (169., 126.), (200., 126.)],
+                [(229., 126.), (252., 108.), (273., 91.)],
+                [(245., 87.), (195., 87.), (155., 88.)],
+                [(136., 88.), (120., 89.), (112., 89.)],
+            ],
+            trim,
+        );
+        self.panel(
+            c,
+            (118., 97.),
+            &[
+                [(125., 104.), (137., 110.), (150., 114.)],
+                [(150., 106.), (149., 98.), (149., 92.)],
+                [(136., 92.), (126., 92.), (118., 92.)],
+            ],
+            0x3d5164,
+        );
+        self.panel(
+            c,
+            (158., 116.),
+            &[
+                [(173., 121.), (189., 123.), (200., 123.)],
+                [(227., 123.), (248., 106.), (265., 94.)],
+                [(231., 91.), (187., 91.), (156., 92.)],
+            ],
+            0x304559,
+        );
+        if !small {
+            self.panel(
+                c,
+                (158., 116.),
+                &[
+                    [(177., 122.), (190., 123.), (200., 123.)],
+                    [(219., 123.), (233., 115.), (248., 104.)],
+                    [(215., 113.), (184., 105.), (157., 100.)],
+                ],
+                0x526c81,
+            );
+            self.panel(
+                c,
+                (144., 83.),
+                &[
+                    [(142., 68.), (141., 49.), (152., 34.)],
+                    [(158., 25.), (166., 23.), (185., 23.)],
+                    [(215., 22.), (257., 23.), (278., 23.)],
+                    [(283., 33.), (284., 59.), (281., 77.)],
+                    [(287., 62.), (286., 35.), (279., 21.)],
+                    [(252., 21.), (211., 20.), (185., 21.)],
+                    [(165., 21.), (156., 22.), (150., 32.)],
+                    [(139., 47.), (139., 66.), (144., 83.)],
+                ],
+                mix(paint, 0x1a121b, 49),
+            );
+            self.panel(
+                c,
+                (115., 16.),
+                &[
+                    [(156., 19.), (221., 17.), (281., 16.)],
+                    [(259., 12.), (170., 12.), (115., 14.)],
+                ],
+                mix(paint, 0xffd4ad, 19),
+            );
+            self.part(
+                c,
+                &[(395., 31.), (425., 34.), (425., 27.), (397., 23.)],
+                sill,
+            );
+        }
+        // Z33's upright metal pull and the mirror at the base of the A-pillar.
+        self.part(
+            c,
+            &[(147., 68.), (155., 68.), (158., 88.), (150., 89.)],
+            sill,
+        );
+        self.part(
+            c,
+            &[(149., 70.), (154., 70.), (156., 87.), (151., 88.)],
+            0xdce0e4,
+        );
+        self.panel(
+            c,
+            (247., 91.),
+            &[
+                [(248., 98.), (256., 101.), (264., 98.)],
+                [(273., 94.), (268., 89.), (263., 88.)],
+                [(256., 88.), (250., 89.), (247., 91.)],
+            ],
+            shade,
+        );
+        self.part(
+            c,
+            &[(250., 94.), (257., 98.), (264., 97.), (268., 94.)],
+            light,
+        );
+
+        // Lamps follow the curves of the rear corner and front fender.
+        self.panel(
+            c,
+            (7., 72.),
+            &[
+                [(12., 82.), (26., 87.), (51., 90.)],
+                [(42., 84.), (27., 73.), (10., 68.)],
+            ],
+            0x841b37,
+        );
+        self.panel(
+            c,
+            (8., 74.),
+            &[
+                [(15., 82.), (31., 86.), (47., 88.)],
+                [(34., 81.), (22., 76.), (8., 72.)],
+            ],
+            0xff4a59,
+        );
+        self.panel(
+            c,
+            (373., 80.),
+            &[
+                [(392., 80.), (411., 69.), (421., 56.)],
+                [(412., 53.), (401., 60.), (395., 65.)],
+                [(385., 72.), (377., 76.), (373., 80.)],
+            ],
+            0x49546a,
+        );
+        self.panel(
+            c,
+            (377., 79.),
+            &[
+                [(394., 77.), (411., 67.), (419., 57.)],
+                [(410., 57.), (400., 64.), (394., 68.)],
+                [(385., 74.), (381., 76.), (377., 79.)],
+            ],
+            0xe8f3fa,
+        );
+
+        for axle in [REAR_AXLE, FRONT_AXLE] {
+            self.wheel(c, axle, turn, small);
         }
     }
+
+    fn wheel(&self, c: &Canvas, x: f32, turn: f32, small: bool) {
+        self.panel(
+            c,
+            (x - 27., 10.),
+            &[
+                [(x - 34., 16.), (x - 37.5, 24.), (x - 37.5, 34.)],
+                [(x - 37.5, 56.), (x - 21., 71.), (x, 71.)],
+                [(x + 21., 71.), (x + 37.5, 56.), (x + 37.5, 34.)],
+                [(x + 37.5, 24.), (x + 34., 16.), (x + 27., 10.)],
+            ],
+            0x17121c,
+        );
+        let (px, py) = self.at((x, TYRE));
+        let s = self.size;
+        let disc = |r, color| c.disc(px, py, r * s, color, 100);
+        disc(TYRE, 0x090c12);
+        if small {
+            disc(27., 0x29313e);
+            let spokes: [_; 24] = std::array::from_fn(|i| {
+                let angle = turn + (i / 4) as f32 * std::f32::consts::TAU / 6.;
+                let (r, offset) = [(10., -0.26), (25., -0.13), (25., 0.13), (10., 0.26)][i % 4];
+                let (sin, cos) = (angle + offset).sin_cos();
+                (px + r * s * cos, py + r * s * sin)
+            });
+            c.polygon(&spokes, 0x87929e, 100);
+            disc(5., 0x343d49);
+            return;
+        }
+        disc(29.5, 0x687482);
+        disc(27.5, 0x313945);
+        disc(25., 0x141b25);
+        disc(19., 0x454e59);
+        self.part(
+            c,
+            &[
+                (x + 13., 43.),
+                (x + 20., 43.),
+                (x + 23., 35.),
+                (x + 19., 27.),
+                (x + 13., 29.),
+            ],
+            0xd73c44,
+        );
+        for i in 0..6 {
+            let angle = turn + i as f32 * std::f32::consts::TAU / 6.;
+            let (sin, cos) = angle.sin_cos();
+            let spoke = |r, d| (px + s * (r * cos - d * sin), py + s * (r * sin + d * cos));
+            let root = spoke(5., -3.5);
+            let tip = spoke(27., -4.);
+            c.polygon(&[root, tip, spoke(27., 2.), spoke(7., 4.5)], 0x707b88, 100);
+            c.polygon(
+                &[root, tip, spoke(24., -2.), spoke(7., -0.5)],
+                0xa1aab3,
+                100,
+            );
+        }
+        disc(7.5, 0x343d49);
+        disc(4.3, 0x85909d);
+    }
+}
+
+fn soft_oval(c: &Canvas, (x, y): Point, (rx, ry): Point, color: u32, opacity: u32) {
+    let points: [_; 20] = std::array::from_fn(|i| {
+        let (s, k) = (i as f32 * std::f32::consts::TAU / 20.).sin_cos();
+        (x + k * rx, y + s * ry)
+    });
+    c.polygon(&points, color, opacity);
 }
 
 /// Lights of the far city and what the wet road throws back.
@@ -273,21 +491,26 @@ fn scene(c: &Canvas, r: Rect, pos: u32, paint: u32) {
     sign(c, post + h / 10, beam - s / 4, s, 0x1d7a55);
     sign(c, post + h * 7 / 10, beam - s / 4, s, 0x2457a6);
 
-    let size = h as f32 * 1.62 / 430.;
+    let size = h as f32 * 1.62 / CAR_LENGTH;
     let left = x as f32 + w as f32 - h as f32 * 2.02;
     let road = y + h * 86 / 100;
-    // Mirror of the body and the beam of the lamps on the wet asphalt.
-    for (dy, inset, p) in [(1, 2, 26), (4, 5, 17), (8, 9, 9)] {
-        let (dx, dy) = (h * inset / 100, h * dy / 100);
-        let span = h * 162 / 100 - 2 * dx;
-        let color = mix(ASPHALT, paint, p);
-        c.fill(
-            Rect(left as i32 + dx, road + dy, span, (h / 30).max(1)),
-            color,
+    // The wet road catches a compressed, diffuse body reflection.
+    for (reach, depth, opacity) in [(216., 14., 8), (197., 8., 12), (185., 4., 20)] {
+        soft_oval(
+            c,
+            (left + CAR_LENGTH * 0.5 * size, road as f32 + 8. * size),
+            (reach * size, depth * size),
+            paint,
+            opacity,
         );
     }
-    let nose = left + 392. * size;
-    let lamp = road as f32 - 56. * size;
+    let car = Car {
+        x: left,
+        ground: road as f32,
+        size,
+        pitch: 0.,
+    };
+    let (nose, lamp) = car.at(HEAD_LAMP);
     let edge = (x + w) as f32;
     c.polygon(
         &[
@@ -298,20 +521,8 @@ fn scene(c: &Canvas, r: Rect, pos: u32, paint: u32) {
         0xfdf6d8,
         15,
     );
-    let shadow = [
-        (left, road as f32 - 1.),
-        (left + 430. * size, road as f32 - 1.),
-        (left + 415. * size, road as f32 + 2.),
-        (left + 15. * size, road as f32 + 2.),
-    ];
-    c.polygon(&shadow, 0x05070b, 80);
-    let car = Car {
-        x: left,
-        ground: road as f32,
-        size,
-        pitch: 0.,
-    };
-    car.draw(c, 0.3, paint);
+    let (tail, lamp) = car.at(TAIL_LAMP);
+    soft_oval(c, (tail, lamp), (38. * size, 15. * size), 0xff334b, 14);
     // Rain falls while the song moves.
     let drop = (h / 14).max(2);
     for i in 0..w / 9 {
@@ -320,6 +531,7 @@ fn scene(c: &Canvas, r: Rect, pos: u32, paint: u32) {
         let r = Rect(x + (i * 47 + 13) % w, y + fall, 1, drop).cut(r);
         c.fill(r, if i % 4 == 0 { 0x8fa6c4 } else { 0x4d5f7c });
     }
+    car.draw(c, 0.3, paint);
 }
 
 pub(super) fn banner(c: &Canvas, r: Rect, pos: u32) {
@@ -381,28 +593,32 @@ pub(super) fn drift(c: &Canvas, (x, y, n): (i32, i32, i32), left: i32, pos: u32)
         let color = mix(mix(NIGHT, accent, 45), accent, (i * 100 / n.max(1)) as u32);
         c.fill(Rect(x + i, y - 2, 4.min(n - i), 2), color);
     }
-    for i in 0..n {
-        let sway = ((i as f32 * 0.045).sin() * 1.6).round() as i32;
-        for dy in [2, 6] {
-            c.fill(Rect(x + i, y + dy + sway / 2, 1, 1), 0x0a0d14);
-        }
-    }
-    let tail = left as f32 + 6.;
-    for i in 0..6 {
-        let age = ((pos / 100) as f32 * 0.17 + i as f32 / 6.).fract();
-        let px = tail - age * 34.;
-        if px > x as f32 + 3. {
-            let py = ground as f32 - 3. - age * 6.;
-            c.disc(px, py, 2.5 + age * 4., 0xc4cedb, 42 - (age * 36.) as u32);
-        }
-    }
     let sway = ((pos / 100) as f32 * 0.3).sin() * 0.025;
     let car = Car {
         x: left as f32 + 1.,
         ground: ground as f32,
-        size: 46. / 440.,
+        size: 46. / CAR_LENGTH,
         pitch: 0.06 + sway,
     };
+    let (tail, contact) = car.at((REAR_AXLE, 0.));
+    let marked = n.min(tail.round() as i32 - x);
+    for i in 0..marked {
+        let sway = ((i as f32 * 0.045).sin() * 0.8).round() as i32;
+        for offset in [-5, -1] {
+            c.fill(
+                Rect(x + i, contact.round() as i32 + offset + sway, 1, 1),
+                0x0a0d14,
+            );
+        }
+    }
+    for i in 0..6 {
+        let age = ((pos / 100) as f32 * 0.17 + i as f32 / 6.).fract();
+        let px = tail - age * 34.;
+        if px > x as f32 + 3. {
+            let py = contact - 2. - age * 7.;
+            c.disc(px, py, 2.5 + age * 4., 0xc4cedb, 42 - (age * 36.) as u32);
+        }
+    }
     car.draw(c, (pos / 40) as f32 * 0.7, accent);
 }
 
