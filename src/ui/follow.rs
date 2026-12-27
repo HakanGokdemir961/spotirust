@@ -1,11 +1,18 @@
 //! What plays after a list ends in Soloist. Spotify would go on with its own
 //! picks, which are often the same ones. Spotirust queues other songs before
 //! them, or starts the list again when repeat is on.
+//!
+//! Spotify keeps queued songs, also after the app is closed or something else
+//! is started, and has no command to remove them. So the songs queued here are
+//! recorded until they are heard, and skipped if they turn up after the user
+//! has started something new.
 use super::similar::{seeds, Step, Suggestions};
 use super::*;
 use std::collections::{HashSet, VecDeque};
+use std::{fs, path::PathBuf};
 
-/// Songs queued at a time. Queued songs play before Spotify's own picks.
+/// Songs kept ready. Only one of them is in Spotify's queue at a time, so no
+/// more than one can be left there.
 const AHEAD: usize = 3;
 const TRIES: u32 = 4;
 
@@ -29,6 +36,154 @@ pub(super) struct Follow {
     silent: usize,
     hold: Option<Instant>,
 }
+/// Most songs recorded, and for how many seconds.
+const KEPT: usize = 10;
+const KEPT_FOR: u64 = 7 * 24 * 60 * 60;
+
+struct Waiting {
+    uri: String,
+    at: u64,
+    /// Something else was started after it was queued.
+    old: bool,
+    /// Queue reads since it was last listed as added to the queue.
+    missed: Option<u8>,
+}
+
+/// Songs queued from here that have not been heard yet. Only their links and
+/// the time of queueing are stored.
+#[derive(Default)]
+pub(super) struct Leftover {
+    songs: Vec<Waiting>,
+    /// The song the user has just started is still to come.
+    opening: bool,
+    /// The last song heard.
+    current: String,
+}
+fn seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |t| t.as_secs())
+}
+impl Leftover {
+    fn path() -> Option<PathBuf> {
+        let root = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+        root.is_absolute()
+            .then(|| root.join("Spotirust").join("queued.txt"))
+    }
+    fn parse(data: &str, now: u64) -> Self {
+        let songs = data.lines().filter_map(|line| {
+            let (at, uri) = line.split_once(' ')?;
+            let at: u64 = at.parse().ok()?;
+            let id = uri.strip_prefix("spotify:track:")?;
+            (api::valid_id(id) && now.saturating_sub(at) < KEPT_FOR).then(|| Waiting {
+                uri: uri.into(),
+                at,
+                old: false,
+                missed: None,
+            })
+        });
+        Self {
+            songs: songs.take(KEPT).collect(),
+            ..Default::default()
+        }
+    }
+    fn text(&self) -> String {
+        self.songs
+            .iter()
+            .map(|s| format!("{} {}\n", s.at, s.uri))
+            .collect()
+    }
+    pub(super) fn load() -> Self {
+        if cfg!(test) {
+            return Self::default();
+        }
+        Self::path()
+            .and_then(|p| fs::read_to_string(p).ok())
+            .map(|data| Self::parse(&data, seconds()))
+            .unwrap_or_default()
+    }
+    /// A failed write only means that a left song is not skipped later.
+    fn save(&self) {
+        if cfg!(test) {
+            return;
+        }
+        if let Some(path) = Self::path() {
+            let _ = fs::create_dir_all(path.parent().unwrap());
+            let _ = fs::write(path, self.text());
+        }
+    }
+    fn add(&mut self, uri: &str) {
+        self.songs.retain(|s| s.uri != uri);
+        if self.songs.len() >= KEPT {
+            self.songs.remove(0);
+        }
+        self.songs.push(Waiting {
+            uri: uri.into(),
+            at: seconds(),
+            old: false,
+            missed: None,
+        });
+        self.save();
+    }
+    fn forget(&mut self, uri: &str) {
+        let before = self.songs.len();
+        self.songs.retain(|s| s.uri != uri);
+        if before != self.songs.len() {
+            self.save();
+        }
+    }
+    /// The user starts something; `current` is the song heard until now.
+    fn start(&mut self, track: &str, current: &str) {
+        self.forget(track);
+        for song in &mut self.songs {
+            song.old = true;
+        }
+        self.current = current.into();
+        self.opening = track != current || track.is_empty();
+    }
+    fn read(&mut self, queued: &[String]) {
+        for song in &mut self.songs {
+            song.missed = if queued.contains(&song.uri) {
+                Some(0)
+            } else {
+                song.missed.map(|n| n.saturating_add(1))
+            };
+        }
+    }
+    /// An old song that is known to wait in the queue. Soloist may publish the
+    /// queue without it shortly before it reports that the song has started.
+    fn waits(&self, uri: &str) -> bool {
+        self.songs
+            .iter()
+            .any(|s| s.old && s.uri == uri && s.missed.is_some_and(|n| n <= 2))
+    }
+    /// The queue still has to be seen.
+    fn unseen(&self) -> bool {
+        self.songs.iter().any(|s| s.old && s.missed.is_none())
+    }
+    fn old(&self) -> bool {
+        self.songs.iter().any(|s| s.old)
+    }
+    /// True when the song that has just started is to be skipped.
+    fn hear(&mut self, uri: &str, position: u32, may_skip: bool) -> bool {
+        if uri == self.current {
+            return false;
+        }
+        self.current = uri.into();
+        if std::mem::take(&mut self.opening) {
+            // The chosen song itself, also when it is waiting in the queue too.
+            return false;
+        }
+        if self.waits(uri) {
+            return may_skip && position < 15000;
+        }
+        if self.songs.iter().any(|s| !s.old && s.uri == uri) {
+            self.forget(uri);
+        }
+        false
+    }
+}
+
 fn listed(uri: &str) -> bool {
     ["playlist", "album", "artist"].iter().any(|kind| {
         uri.strip_prefix("spotify:")
@@ -74,12 +229,25 @@ impl App {
             && !self.jam.guest()
             && !self.follow.context.is_empty()
     }
+    fn skips_leftovers(&self) -> bool {
+        self.solo.mode == Mode::Active && !self.login && !self.offline.active() && !self.jam.guest()
+    }
     /// The queue is read once for every song, also while it is not shown.
     pub(super) fn follow_waits(&self) -> bool {
-        self.follows() && self.follow.left.is_none()
+        let unread = self.follow.left.is_none();
+        (self.follows() && unread)
+            || (self.skips_leftovers() && self.leftover.old() && (unread || self.leftover.unseen()))
     }
     /// Remembers which list was started here; Soloist may report only songs.
     pub(super) fn follow_command(&mut self, cmd: &Command) {
+        let current = self.player.as_ref().map_or("", |p| p.item.uri.as_str());
+        match cmd {
+            // A song the user adds or chooses is never skipped.
+            Command::Enqueue(uri) => self.leftover.forget(uri),
+            Command::Play(uri) => self.leftover.start(uri, current),
+            Command::PlayInList(_, uri) => self.leftover.start(uri, current),
+            _ => {}
+        }
         let context = match cmd {
             Command::Play(uri) => uri.clone(),
             Command::PlayInList(id, _) if api::valid_id(id) => format!("spotify:playlist:{id}"),
@@ -95,6 +263,21 @@ impl App {
     }
     pub(super) fn follow_song(&mut self, p: &Player) {
         if !p.playing {
+            return;
+        }
+        let may_skip = self.skips_leftovers();
+        if self.leftover.hear(&p.item.uri, p.position, may_skip)
+            && self
+                .solo
+                .tx
+                .try_send(Request::Control(Command::Next))
+                .is_ok()
+        {
+            // Once per record, so this cannot repeat.
+            self.leftover.forget(&p.item.uri);
+            self.follow.left = None;
+            self.follow.strayed = false;
+            self.queue.due = None;
             return;
         }
         // Spotify may report its own picks as another list.
@@ -113,16 +296,26 @@ impl App {
             f.played.remove(0);
         }
         f.played.push(p.item.clone());
-        if self.follows() {
+        if self.follows() || self.leftover.old() {
             self.queue.due = None;
         }
     }
     /// `own` is the number of songs before Spotify's own picks. Those picks
     /// are not shown while other songs are about to replace them.
-    pub(super) fn follow_queue(&mut self, items: &mut Vec<Item>, own: usize) {
+    pub(super) fn follow_queue(&mut self, items: &mut Vec<Item>, own: usize, queued: &[String]) {
+        let mut own = own.min(items.len());
+        self.leftover.read(queued);
+        // Songs that will be skipped are neither shown nor counted.
+        if self.skips_leftovers() {
+            for uri in queued.iter().filter(|uri| self.leftover.waits(uri)) {
+                if let Some(at) = items[..own].iter().position(|i| i.uri == *uri) {
+                    items.remove(at);
+                    own -= 1;
+                }
+            }
+        }
         let position = self.player.as_ref().map_or(0, |p| p.progress(self.updated));
         let f = &mut self.follow;
-        let own = own.min(items.len());
         // An empty queue at the start of a song may simply not be ready yet.
         f.left = (!items.is_empty() || position >= 5000).then_some(own);
         f.foreign = items[own..].iter().map(|i| i.uri.clone()).collect();
@@ -186,30 +379,25 @@ impl App {
         }
         // A song that has just started may still get its list a moment later.
         if f.left == Some(0) && !f.ready.is_empty() && (position >= 3000 || f.strayed) {
-            let mut added = 0;
-            while added < AHEAD {
-                let Some(item) = f.ready.pop_front() else {
-                    break;
-                };
-                let request = Request::Control(Command::Enqueue(item.uri.clone()));
-                if self.solo.tx.try_send(request).is_err() {
-                    f.ready.push_front(item);
-                    break;
-                }
-                f.mine.insert(item.uri);
-                f.silent += 1;
-                added += 1;
+            let Some(item) = f.ready.pop_front() else {
+                return false;
+            };
+            let request = Request::Control(Command::Enqueue(item.uri.clone()));
+            if self.solo.tx.try_send(request).is_err() {
+                f.ready.push_front(item);
+                return false;
             }
-            if added > 0 {
-                f.left = Some(added);
-                f.hold = Some(now + Duration::from_secs(3));
-                // Do not cut a song that has been playing for a while.
-                if std::mem::take(&mut f.strayed) && position < 15000 {
-                    let _ = self.solo.tx.try_send(Request::Control(Command::Next));
-                }
-                self.queue.refresh_after_change();
-                return true;
+            self.leftover.add(&item.uri);
+            f.mine.insert(item.uri);
+            f.silent += 1;
+            f.left = Some(1);
+            f.hold = Some(now + Duration::from_secs(3));
+            // Do not cut a song that has been playing for a while.
+            if std::mem::take(&mut f.strayed) && position < 15000 {
+                let _ = self.solo.tx.try_send(Request::Control(Command::Next));
             }
+            self.queue.refresh_after_change();
+            return true;
         }
         false
     }
@@ -281,8 +469,13 @@ mod tests {
             self.app.player = Some(p);
         }
         fn queue(&mut self, ids: &[&str], own: usize) -> Vec<Item> {
+            self.read(ids, own, &[])
+        }
+        /// `queued` are the songs listed as added to the queue.
+        fn read(&mut self, ids: &[&str], own: usize, queued: &[&str]) -> Vec<Item> {
             let mut items: Vec<_> = ids.iter().map(|id| song(id)).collect();
-            self.app.follow_queue(&mut items, own);
+            let queued: Vec<_> = queued.iter().map(|id| song(id).uri).collect();
+            self.app.follow_queue(&mut items, own, &queued);
             items
         }
         /// Answers searches until songs are queued; returns their links.
@@ -324,11 +517,9 @@ mod tests {
         assert!(t.run().is_empty());
         assert!(t.queue(&["auto", "auto2"], 0).is_empty());
         let sent = t.run();
-        assert_eq!(sent.len(), AHEAD);
-        assert!(sent.iter().all(|uri| uri.contains("yeni")));
-        for _ in 0..AHEAD {
-            assert!(t.app.follow.quiet());
-        }
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].contains("yeni"));
+        assert!(t.app.follow.quiet());
         assert!(!t.app.follow.quiet());
         // The queued songs are not cut short and nothing is added meanwhile.
         let next = sent[0].strip_prefix("spotify:track:").unwrap().to_owned();
@@ -336,6 +527,9 @@ mod tests {
         t.app.follow.hold = None;
         t.queue(&["x", "y", "auto"], 2);
         assert!(t.run().is_empty());
+        // Once it has been heard, the next one follows.
+        t.queue(&["auto"], 0);
+        assert_eq!(t.run().len(), 1);
     }
     #[test]
     fn a_pick_of_spotify_is_replaced_at_its_start() {
@@ -344,8 +538,85 @@ mod tests {
         t.play("auto", "", Repeat::Off);
         t.queue(&["auto2"], 0);
         let sent = t.run();
-        assert_eq!(sent.len(), AHEAD + 1);
+        assert_eq!(sent.len(), 2);
         assert_eq!(sent.last().unwrap(), "next");
+    }
+    /// A song queued from here is still waiting when something else is chosen.
+    fn left_over() -> Test {
+        let mut t = playing(Repeat::Off);
+        t.app.leftover.add(&song("kalan").uri);
+        t.app
+            .follow_command(&Command::Play("spotify:track:secilen".into()));
+        t
+    }
+    #[test]
+    fn a_left_song_is_skipped_once_after_something_new() {
+        let mut t = left_over();
+        // Still the old song: the chosen one is yet to start.
+        t.play("last", "", Repeat::Off);
+        assert!(t.app.follow_waits());
+        let shown = t.read(&["kalan", "elle", "auto"], 2, &["kalan", "elle"]);
+        assert_eq!(shown, [song("elle"), song("auto")]);
+        t.play("secilen", "", Repeat::Off);
+        assert!(t.sent().is_empty());
+        // Soloist may publish the queue before it reports the new song.
+        t.read(&["elle", "auto"], 1, &["elle"]);
+        t.play("kalan", "", Repeat::Off);
+        assert_eq!(t.sent(), ["next"]);
+        t.play("kalan", "", Repeat::Off);
+        t.play("elle", "", Repeat::Off);
+        t.play("kalan", "", Repeat::Off);
+        assert!(t.sent().is_empty());
+        assert!(t.app.leftover.songs.is_empty());
+    }
+    #[test]
+    fn songs_the_user_chose_or_added_are_not_skipped() {
+        // Added by hand as well.
+        let mut t = left_over();
+        t.app
+            .follow_command(&Command::Enqueue(song("kalan").uri.clone()));
+        let shown = t.read(&["kalan"], 1, &["kalan"]);
+        assert_eq!(shown.len(), 1);
+        t.play("secilen", "", Repeat::Off);
+        t.play("kalan", "", Repeat::Off);
+        assert!(t.sent().is_empty());
+        // The chosen list may start with the same song.
+        let mut t = left_over();
+        t.read(&["kalan"], 1, &["kalan"]);
+        t.play("kalan", "", Repeat::Off);
+        assert!(t.sent().is_empty());
+        // In the new list only, not added to the queue.
+        let mut t = left_over();
+        t.read(&["kalan"], 1, &[]);
+        t.play("secilen", "", Repeat::Off);
+        t.play("kalan", "", Repeat::Off);
+        assert!(t.sent().is_empty());
+        // Nothing new was started.
+        let mut t = playing(Repeat::Off);
+        t.app.leftover.add(&song("kalan").uri);
+        assert_eq!(t.read(&["kalan"], 1, &["kalan"]).len(), 1);
+        t.play("kalan", "", Repeat::Off);
+        assert!(t.sent().is_empty() && t.app.leftover.songs.is_empty());
+        // Another device is the active one.
+        let mut t = left_over();
+        t.app.solo.mode = Mode::Ready;
+        assert_eq!(t.read(&["kalan"], 1, &["kalan"]).len(), 1);
+        t.play("secilen", "", Repeat::Off);
+        t.play("kalan", "", Repeat::Off);
+        assert!(t.sent().is_empty());
+    }
+    #[test]
+    fn the_record_keeps_only_recent_song_links() {
+        let id = "0123456789abcdefghijAB";
+        let data = format!("100 spotify:track:{id}\nbad\n100 spotify:album:{id}\n");
+        let kept = Leftover::parse(&data, 200);
+        assert_eq!(kept.text(), format!("100 spotify:track:{id}\n"));
+        assert!(Leftover::parse(&data, 100 + KEPT_FOR).songs.is_empty());
+        let mut record = Leftover::default();
+        for n in 0..KEPT + 3 {
+            record.add(&n.to_string());
+        }
+        assert_eq!(record.songs.len(), KEPT);
     }
     #[test]
     fn repeat_starts_the_list_again() {

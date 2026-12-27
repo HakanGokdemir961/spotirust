@@ -48,7 +48,7 @@ pub enum Event {
     Queued,
     QueueRejected,
     QueueUnavailable,
-    Queue(Vec<Item>, usize),
+    Queue(Vec<Item>, usize, Vec<String>),
     Mode(Mode),
     Saved(bool),
     Player(Option<Box<Player>>),
@@ -308,8 +308,8 @@ impl Session {
                 Update::QueueUnavailable => {
                     let _ = tx.send(Event::QueueUnavailable);
                 }
-                Update::Queue(items, own) => {
-                    let _ = tx.send(Event::Queue(items, own));
+                Update::Queue(items, own, queued) => {
+                    let _ = tx.send(Event::Queue(items, own, queued));
                 }
                 Update::Auth(false, _) => {
                     self.change(Mode::Pairing, tx);

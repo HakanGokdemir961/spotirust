@@ -261,8 +261,9 @@ pub enum Update {
     Queued,
     QueueRejected,
     QueueUnavailable,
-    /// Upcoming songs and how many come before Spotify's own picks.
-    Queue(Vec<Item>, usize),
+    /// Upcoming songs, how many come before Spotify's own picks and which
+    /// of them were added to the queue one by one.
+    Queue(Vec<Item>, usize, Vec<String>),
     Auth(bool, bool),
     Playback(Option<Box<Player>>, bool),
     Changed,
@@ -303,18 +304,22 @@ pub fn parse(line: &HSTRING) -> Result<Update> {
             let upcoming = data.GetNamedArray(&"upcoming".into())?;
             let mut items = Vec::new();
             let mut own = None;
+            let mut queued = Vec::new();
             for i in 0..upcoming.Size()? {
                 if let Ok(row) = upcoming.GetObjectAt(i) {
                     if let Some(player) = song(&row) {
                         if text(&row, "source") == "autoplay" {
                             own.get_or_insert(items.len());
                         }
+                        if text(&row, "source") == "queue" {
+                            queued.push(player.item.uri.clone());
+                        }
                         items.push(player.item);
                     }
                 }
             }
             let own = own.unwrap_or(items.len());
-            Update::Queue(items, own)
+            Update::Queue(items, own, queued)
         }
         "auth_state" => Update::Auth(data.GetNamedBoolean(&"logged_in".into())?, active()),
         "playback_state" => Update::Playback(song(&data).map(Box::new), active()),
@@ -372,12 +377,13 @@ mod tests {
             r#"{"type":"command","command":"get_queue","limit":20}"#
         );
         let msg = r#"{"type":"queue_changed","previous":[{}],"upcoming":[
-            {"item":{"uri":"spotify:track:a","decorations":{"identity":{"name":"Ada"}}}},
+            {"source":"queue","item":{"uri":"spotify:track:a","decorations":{"identity":{"name":"Ada"}}}},
             {"source":"autoplay","item":{"uri":"spotify:track:b","decorations":{"identity":{"name":"Deniz"}}}}
         ]}"#;
-        let Update::Queue(items, 1) = parse(&msg.into()).unwrap() else {
+        let Update::Queue(items, 1, queued) = parse(&msg.into()).unwrap() else {
             panic!()
         };
+        assert_eq!(queued, ["spotify:track:a"]);
         assert_eq!(items[0].title, "Ada");
         assert_eq!(items[1].title, "Deniz");
         let result = |extra: &str| {
