@@ -61,6 +61,7 @@ Android uygulaması (Flutter gerekir, `mobile` içinde):
 | `src/spectrum.rs` | Ses bantlarının ölçülmesi |
 | `src/ui.rs`, `src/ui/` | Pencere olayları, yerleşim, mini oynatıcı ve temalar |
 | `src/ui/follow.rs` | Soloist'te liste bitince çalacak şarkılar |
+| `src/ui/seek.rs` | İlerleme çubuğunu sürükleme |
 | `src/ui/lyrics.rs` | Şarkı sözleri ekranı (LRCLIB) |
 | `src/ui/jam.rs`, `jam-sunucu/` | Jam istemcisi ve sunucusu |
 | `mobile/` | Flutter ile Android uygulaması. Android Auto için OynaticiServisi.kt, araç paneli için Radyo.kt ve lib/arac.dart. Kotlin tarafı bildirimi, arka plan bağlantısını ve kurulumu yapar (`lib/yerel.dart`) |

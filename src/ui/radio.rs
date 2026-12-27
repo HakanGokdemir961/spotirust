@@ -163,7 +163,7 @@ impl App {
             p.playing = false;
         }
         let t = self.radio_start.elapsed().as_secs_f32();
-        let pos = p.progress(self.updated);
+        let pos = self.seek.preview(&p, p.progress(self.updated));
         let toggle = if self.player.is_none() && !self.connected && !self.solo.enabled() {
             Action::Open("spotify:".into())
         } else {
